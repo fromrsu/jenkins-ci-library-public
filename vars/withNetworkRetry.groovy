@@ -6,6 +6,9 @@ def call(Closure body) {
             attempts++
             return body()
         } catch (Exception e) {
+            if (e instanceof InterruptedException || e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+                throw e
+            }
             if (attempts > delays.size()) {
                 throw e
             }

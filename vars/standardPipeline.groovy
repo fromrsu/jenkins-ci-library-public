@@ -27,6 +27,11 @@ def shellQuote(String value) {
     "'" + value.replace("'", "'\"'\"'") + "'"
 }
 
+@NonCPS
+def powerShellQuote(String value) {
+    "'" + value.replace("'", "''") + "'"
+}
+
 def call(Map args) {
     if (args.environment) {
         withEnv(args.environment.collect { key, value -> "${key}=${value}" }) {
@@ -47,6 +52,10 @@ def runPipeline(Map args) {
     String revisionCommand = args.revisionCommand ?: ''
     boolean requireCommit = args.requireCommit == null ? true : args.requireCommit
     int timeoutMinutes = args.timeoutMinutes ?: 120
+    String summaryFile = args.summaryFile ?: 'reports/ci/summary.json'
+    if (!requireCommit && (commitSha || rulesRevision || revisionCommand)) {
+        error('requireCommit: false cannot be combined with unverified revision fields')
+    }
     if (requireCommit || commitSha) {
         if (!(commitSha ==~ /[0-9a-fA-F]{40}/)) {
             error('commitSha must be an exact 40-character hexadecimal commit')
@@ -54,6 +63,9 @@ def runPipeline(Map args) {
     }
     if (rulesRevision && !(rulesRevision ==~ /[0-9a-fA-F]{64}/)) {
         error('rulesRevision must be a 64-character hexadecimal SHA-256')
+    }
+    if (requireCommit && (!!rulesRevision != !!revisionCommand)) {
+        error('rulesRevision and revisionCommand must be provided together')
     }
     if (args.requestIdRegex && !(requestId ==~ args.requestIdRegex)) {
         error('requestId does not match the required identity format')
@@ -63,6 +75,7 @@ def runPipeline(Map args) {
     timestamps {
     node(agentLabel) {
         timeout(time: timeoutMinutes, unit: 'MINUTES') {
+            boolean primaryFailure = false
             try {
                 if (requireCommit) {
                     stage('Checkout exact commit') {
@@ -82,15 +95,16 @@ def runPipeline(Map args) {
                         } else {
                             checkout scm
                         }
+                        String refspec = args.refspec ?: '+refs/heads/*:refs/remotes/origin/*'
                         withNetworkRetry {
-                            sh 'git fetch --force --tags origin "+refs/heads/*:refs/remotes/origin/*"'
+                            sh "git fetch --force --tags origin ${shellQuote(refspec)}"
                         }
                         sh "git checkout --force ${commitSha}"
                         sh 'git clean -ffdx'
                         if (revisionCommand) {
                             String output = sh(script: revisionCommand, returnStdout: true).trim()
-                            def match = output =~ /[0-9a-f]{64}/
-                            if (!match.find() || match.group() != rulesRevision.toLowerCase()) {
+                            def match = output =~ /"rulesRevision"\s*:\s*"([0-9a-fA-F]{64})"/
+                            if (!match.find() || match.group(1).toLowerCase() != rulesRevision.toLowerCase()) {
                                 error('rulesRevision does not match the candidate commit')
                             }
                         }
@@ -117,6 +131,23 @@ def runPipeline(Map args) {
                 def results = []
                 def resultsById = [:]
                 def allStages = (args.preStages ?: []) + profileConfig.stages
+                if (!allStages) {
+                    error('CI profile must contain at least one stage')
+                }
+                def stageIds = []
+                allStages.each { item ->
+                    String stageId = item.id ?: ''
+                    if (!(stageId ==~ /[A-Za-z0-9_.-]+/) || stageIds.contains(stageId)) {
+                        error('CI stage ids must be unique and contain only letters, digits, dot, underscore or dash')
+                    }
+                    if (!(item.command instanceof CharSequence) && !(item.command instanceof List) || !item.command) {
+                        error("CI stage ${stageId} requires a command")
+                    }
+                    if (!(item.timeout_ms instanceof Number) || item.timeout_ms.longValue() <= 0) {
+                        error("CI stage ${stageId} requires a positive timeout_ms")
+                    }
+                    stageIds << stageId
+                }
                 allStages.each { item ->
                     String stageId = item.id
                     def failedDependency = (item.depends_on ?: []).find { resultsById[it]?.status != 'PASS' }
@@ -133,20 +164,27 @@ def runPipeline(Map args) {
                         String reason = null
                         try {
                             timeout(time: item.timeout_ms, unit: 'MILLISECONDS') {
-                                String command = item.command instanceof List
-                                    ? item.command.collect { shellQuote(it.toString()) }.join(' ')
-                                    : item.command.toString()
                                 String stdout = "${env.WORKSPACE}/reports/ci/${stageId}.stdout.log"
                                 String stderr = "${env.WORKSPACE}/reports/ci/${stageId}.stderr.log"
                                 if ((item.shell ?: 'sh') == 'powershell') {
-                                    exitCode = powershell(script: "& { ${command} } > '${stdout}' 2> '${stderr}'", returnStatus: true)
+                                    String command = item.command instanceof List
+                                        ? '& ' + item.command.collect { powerShellQuote(it.toString()) }.join(' ')
+                                        : item.command.toString()
+                                    exitCode = powershell(script: "& { ${command} } > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
                                 } else {
-                                    exitCode = sh(script: "bash -s > '${stdout}' 2> '${stderr}' <<'__CI_COMMAND__'\n${command}\n__CI_COMMAND__", returnStatus: true)
+                                    String command = item.command instanceof List
+                                        ? item.command.collect { shellQuote(it.toString()) }.join(' ')
+                                        : item.command.toString()
+                                    exitCode = sh(script: "bash -s > ${shellQuote(stdout)} 2> ${shellQuote(stderr)} <<'__CI_COMMAND__'\n${command}\n__CI_COMMAND__", returnStatus: true)
                                 }
                             }
                         } catch (Exception e) {
+                            if (e instanceof InterruptedException || e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+                                throw e
+                            }
                             exitCode = 1
                             reason = e.class.simpleName
+                            echo "CI stage ${stageId} raised ${e.class.name}: ${e.message}"
                         }
                         String status = exitCode == 0 ? 'PASS' : 'FAIL'
                         if (exitCode != 0 && reason == null) {
@@ -171,19 +209,29 @@ def runPipeline(Map args) {
                     status: results.every { it.status == 'PASS' } ? 'PASS' : 'FAIL',
                     stages: results
                 ]
-                writeFile file: 'reports/ci/summary.json', text: summaryJson(summary)
+                writeFile file: summaryFile, text: summaryJson(summary)
                 if (summary.status != 'PASS') {
                     error("CI profile ${profile} failed")
                 }
             } catch (Throwable failure) {
+                primaryFailure = true
                 echo "CI failure before cleanup: ${failure.class.name}: ${failure.message}"
                 throw failure
             } finally {
-                archiveAndClean(
-                    artifacts: args.artifacts ?: 'reports/ci/**',
-                    summaryFile: args.summaryFile ?: 'reports/ci/summary.json',
-                    allowEmptyArchive: true
-                )
+                try {
+                    archiveAndClean(
+                        artifacts: args.artifacts ?: 'reports/ci/**',
+                        summaryFile: summaryFile,
+                        expectedStatus: primaryFailure ? '' : 'PASS',
+                        allowMissingSummary: primaryFailure,
+                        allowEmptyArchive: true
+                    )
+                } catch (Throwable cleanupFailure) {
+                    if (!primaryFailure) {
+                        throw cleanupFailure
+                    }
+                    echo "CI cleanup also failed: ${cleanupFailure.class.name}: ${cleanupFailure.message}"
+                }
             }
         }
     }

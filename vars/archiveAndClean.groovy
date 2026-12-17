@@ -8,17 +8,21 @@ def parseSummary(String text) {
 def call(Map args = [:]) {
     String artifacts = args.artifacts ?: 'reports/ci/**'
     String summaryFile = args.summaryFile
-    String expectedStatus = args.expectedStatus ?: 'PASS'
+    String expectedStatus = args.expectedStatus == null ? 'PASS' : args.expectedStatus
     boolean allowEmpty = args.allowEmptyArchive == null ? true : args.allowEmptyArchive
+    boolean allowMissingSummary = args.allowMissingSummary == true
     try {
         archiveArtifacts artifacts: artifacts, allowEmptyArchive: allowEmpty, fingerprint: true
         if (summaryFile) {
             if (!fileExists(summaryFile)) {
-                error "Required CI summary is missing: ${summaryFile}"
-            }
-            def summary = parseSummary(readFile(summaryFile))
-            if (summary.status != expectedStatus) {
-                error "CI summary status is ${summary.status}, expected ${expectedStatus}"
+                if (!allowMissingSummary) {
+                    error "Required CI summary is missing: ${summaryFile}"
+                }
+            } else {
+                def summary = parseSummary(readFile(summaryFile))
+                if (expectedStatus && summary.status != expectedStatus) {
+                    error "CI summary status is ${summary.status}, expected ${expectedStatus}"
+                }
             }
         }
     } finally {
