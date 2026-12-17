@@ -89,6 +89,7 @@ def call(Map args) {
                 if (!profileConfig) {
                     error("Unknown CI profile: ${profile}")
                 }
+                writeFile file: 'reports/ci/.keep', text: ''
                 def results = []
                 def resultsById = [:]
                 profileConfig.stages.each { item ->
