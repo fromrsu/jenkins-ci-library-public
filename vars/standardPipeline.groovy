@@ -179,12 +179,19 @@ def runPipeline(Map args) {
                                 }
                             }
                         } catch (Exception e) {
-                            if (e instanceof InterruptedException || e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+                            if (e instanceof InterruptedException) {
+                                throw e
+                            }
+                            if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException && e.actualInterruption) {
                                 throw e
                             }
                             exitCode = 1
-                            reason = e.class.simpleName
-                            echo "CI stage ${stageId} raised ${e.class.name}: ${e.message}"
+                            reason = e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
+                                ? 'timeout_exceeded'
+                                : e.class.simpleName
+                            if (!(e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException)) {
+                                echo "CI stage ${stageId} raised ${e.class.name}: ${e.message}"
+                            }
                         }
                         String status = exitCode == 0 ? 'PASS' : 'FAIL'
                         if (exitCode != 0 && reason == null) {
