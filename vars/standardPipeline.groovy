@@ -2,8 +2,19 @@ import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
 @NonCPS
+def toSerializable(Object value) {
+    if (value instanceof Map) {
+        return value.collectEntries { key, item -> [(key): toSerializable(item)] }
+    }
+    if (value instanceof List) {
+        return value.collect { toSerializable(it) }
+    }
+    return value
+}
+
+@NonCPS
 def parseConfig(String text) {
-    new JsonSlurper().parseText(text)
+    toSerializable(new JsonSlurper().parseText(text))
 }
 
 @NonCPS
@@ -62,6 +73,9 @@ def call(Map args) {
                     }
                 }
                 def config = args.config
+                if (!config && args.configJson) {
+                    config = parseConfig(args.configJson)
+                }
                 if (!config) {
                     if (!fileExists(configFile)) {
                         error("CI config is missing: ${configFile}")
