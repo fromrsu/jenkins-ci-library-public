@@ -1,5 +1,10 @@
 import groovy.json.JsonSlurper
 
+@NonCPS
+def parseSummary(String text) {
+    new JsonSlurper().parseText(text)
+}
+
 def call(Map args = [:]) {
     String artifacts = args.artifacts ?: 'reports/ci/**'
     String summaryFile = args.summaryFile
@@ -11,7 +16,7 @@ def call(Map args = [:]) {
             if (!fileExists(summaryFile)) {
                 error "Required CI summary is missing: ${summaryFile}"
             }
-            def summary = new JsonSlurper().parseText(readFile(summaryFile))
+            def summary = parseSummary(readFile(summaryFile))
             if (summary.status != expectedStatus) {
                 error "CI summary status is ${summary.status}, expected ${expectedStatus}"
             }
