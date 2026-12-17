@@ -175,6 +175,9 @@ def runPipeline(Map args) {
                 if (summary.status != 'PASS') {
                     error("CI profile ${profile} failed")
                 }
+            } catch (Throwable failure) {
+                echo "CI failure before cleanup: ${failure.class.name}: ${failure.message}"
+                throw failure
             } finally {
                 archiveAndClean(
                     artifacts: args.artifacts ?: 'reports/ci/**',
