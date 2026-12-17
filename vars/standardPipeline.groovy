@@ -131,7 +131,7 @@ def call(Map args) {
                                 if ((item.shell ?: 'sh') == 'powershell') {
                                     exitCode = powershell(script: "& { ${command} } > '${stdout}' 2> '${stderr}'", returnStatus: true)
                                 } else {
-                                    exitCode = sh(script: "{ ${command} } > '${stdout}' 2> '${stderr}'", returnStatus: true)
+                                    exitCode = sh(script: "bash -s > '${stdout}' 2> '${stderr}' <<'__CI_COMMAND__'\n${command}\n__CI_COMMAND__", returnStatus: true)
                                 }
                             }
                         } catch (Exception e) {
