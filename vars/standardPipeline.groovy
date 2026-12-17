@@ -28,6 +28,12 @@ def shellQuote(String value) {
 }
 
 def call(Map args) {
+    if (args.environment) {
+        withEnv(args.environment.collect { key, value -> "${key}=${value}" }) {
+            return call(args)
+        }
+        return
+    }
     String agentLabel = args.agentLabel ?: 'pilot-linux'
     String profile = args.profile ?: 'quick'
     String configFile = args.configFile ?: 'ci/ci.config.json'
@@ -107,7 +113,8 @@ def call(Map args) {
                 writeFile file: 'reports/ci/.keep', text: ''
                 def results = []
                 def resultsById = [:]
-                profileConfig.stages.each { item ->
+                def allStages = (args.preStages ?: []) + profileConfig.stages
+                allStages.each { item ->
                     String stageId = item.id
                     def failedDependency = (item.depends_on ?: []).find { resultsById[it]?.status != 'PASS' }
                     if (failedDependency) {
