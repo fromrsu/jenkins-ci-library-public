@@ -164,32 +164,41 @@ def runPipeline(Map args) {
                         String reason = null
                         Exception propagatedFailure = null
                         try {
-                            timeout(time: item.timeout_ms, unit: 'MILLISECONDS') {
-                                String stdout = "${env.WORKSPACE}/reports/ci/${stageId}.stdout.log"
-                                String stderr = "${env.WORKSPACE}/reports/ci/${stageId}.stderr.log"
-                                if ((item.shell ?: 'sh') == 'powershell') {
-                                    String command = item.command instanceof List
-                                        ? '& ' + item.command.collect { powerShellQuote(it.toString()) }.join(' ')
-                                        : item.command.toString()
-                                    exitCode = powershell(script: "& { ${command} } > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
-                                } else {
-                                    String command = item.command instanceof List
-                                        ? item.command.collect { shellQuote(it.toString()) }.join(' ')
-                                        : item.command.toString()
-                                    exitCode = sh(script: "bash -s > ${shellQuote(stdout)} 2> ${shellQuote(stderr)} <<'__CI_COMMAND__'\n${command}\n__CI_COMMAND__", returnStatus: true)
-                                }
+                            long stageTimeoutSeconds = Math.max(1L, (item.timeout_ms.longValue() + 999L).intdiv(1000L))
+                            String stdout = "${env.WORKSPACE}/reports/ci/${stageId}.stdout.log"
+                            String stderr = "${env.WORKSPACE}/reports/ci/${stageId}.stderr.log"
+                            if ((item.shell ?: 'sh') == 'powershell') {
+                                String command = item.command instanceof List
+                                    ? '& ' + item.command.collect { powerShellQuote(it.toString()) }.join(' ')
+                                    : item.command.toString()
+                                String script = """
+\$ciJob = Start-Job -ScriptBlock {
+    Set-Location -LiteralPath ${powerShellQuote(env.WORKSPACE)}
+    ${command}
+}
+if (-not (Wait-Job -Job \$ciJob -Timeout ${stageTimeoutSeconds})) {
+    Stop-Job -Job \$ciJob
+    Remove-Job -Job \$ciJob -Force
+    exit 124
+}
+Receive-Job -Job \$ciJob
+\$ciState = \$ciJob.State
+Remove-Job -Job \$ciJob
+if (\$ciState -ne 'Completed') { exit 1 }
+"""
+                                exitCode = powershell(script: "${script} > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
+                            } else {
+                                String command = item.command instanceof List
+                                    ? item.command.collect { shellQuote(it.toString()) }.join(' ')
+                                    : item.command.toString()
+                                exitCode = sh(script: "timeout --signal=TERM --kill-after=10s ${stageTimeoutSeconds}s bash -s > ${shellQuote(stdout)} 2> ${shellQuote(stderr)} <<'__CI_COMMAND__'\n${command}\n__CI_COMMAND__", returnStatus: true)
                             }
                         } catch (Exception e) {
                             exitCode = 1
-                            reason = e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
-                                ? 'timeout_exceeded'
-                                : e.class.simpleName
-                            if (e instanceof InterruptedException
-                                    || (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
-                                        && System.currentTimeMillis() - started < item.timeout_ms.longValue())) {
+                            reason = e.class.simpleName
+                            if (e instanceof InterruptedException || e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
                                 propagatedFailure = e
-                            }
-                            if (!(e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException)) {
+                            } else {
                                 echo "CI stage ${stageId} raised ${e.class.name}: ${e.message}"
                             }
                         }
@@ -198,7 +207,7 @@ def runPipeline(Map args) {
                         }
                         String status = exitCode == 0 ? 'PASS' : 'FAIL'
                         if (exitCode != 0 && reason == null) {
-                            reason = 'command_failed'
+                            reason = exitCode == 124 || exitCode == 137 ? 'timeout_exceeded' : 'command_failed'
                         }
                         def result = [id: stageId, status: status, exit_code: exitCode,
                                       duration_ms: System.currentTimeMillis() - started,
