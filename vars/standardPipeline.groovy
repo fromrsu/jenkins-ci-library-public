@@ -61,10 +61,13 @@ def call(Map args) {
                         }
                     }
                 }
-                if (!fileExists(configFile)) {
-                    error("CI config is missing: ${configFile}")
+                def config = args.config
+                if (!config) {
+                    if (!fileExists(configFile)) {
+                        error("CI config is missing: ${configFile}")
+                    }
+                    config = parseConfig(readFile(configFile))
                 }
-                def config = parseConfig(readFile(configFile))
                 if (config.schema_version != 'ci-config-v1' && config.schema_version != 'kmg-ci-config-v1') {
                     error('Unsupported CI config schema')
                 }
