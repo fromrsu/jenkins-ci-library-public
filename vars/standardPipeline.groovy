@@ -186,7 +186,7 @@ Receive-Job -Job \$ciJob
 Remove-Job -Job \$ciJob
 if (\$ciState -ne 'Completed') { exit 1 }
 """
-                                exitCode = powershell(script: "${script} > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
+                                exitCode = powershell(script: "& {\n${script}\n} > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
                             } else {
                                 String command = item.command instanceof List
                                     ? item.command.collect { shellQuote(it.toString()) }.join(' ')
