@@ -152,8 +152,8 @@ def call(Map args) {
                 }
             } finally {
                 archiveAndClean(
-                    artifacts: 'reports/ci/**',
-                    summaryFile: 'reports/ci/summary.json',
+                    artifacts: args.artifacts ?: 'reports/ci/**',
+                    summaryFile: args.summaryFile ?: 'reports/ci/summary.json',
                     allowEmptyArchive: true
                 )
             }
