@@ -176,10 +176,12 @@ def runPipeline(Map args) {
 \$ciStatusPath = ${powerShellQuote(statusPath)}
 Remove-Item -LiteralPath \$ciStatusPath -Force -ErrorAction SilentlyContinue
 \$ciJob = Start-Job -ScriptBlock {
+& {
     Set-Location -LiteralPath ${powerShellQuote(env.WORKSPACE)}
     ${command}
     \$ciCode = if (\$null -eq \$LASTEXITCODE) { 0 } else { \$LASTEXITCODE }
     Set-Content -LiteralPath ${powerShellQuote(statusPath)} -Value \$ciCode
+} > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}
 }
 if (-not (Wait-Job -Job \$ciJob -Timeout ${stageTimeoutSeconds})) {
     Receive-Job -Job \$ciJob
@@ -197,7 +199,7 @@ Remove-Item -LiteralPath \$ciStatusPath -Force -ErrorAction SilentlyContinue
 if (\$ciState -ne 'Completed') { exit 1 }
 exit \$ciCode
 """
-                                exitCode = powershell(script: "& {\n${script}\n} > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
+                                exitCode = powershell(script: script, returnStatus: true)
                             } else {
                                 String command = item.command instanceof List
                                     ? item.command.collect { shellQuote(it.toString()) }.join(' ')
