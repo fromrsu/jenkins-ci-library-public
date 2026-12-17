@@ -182,6 +182,9 @@ def runPipeline(Map args) {
                             if (e instanceof InterruptedException) {
                                 throw e
                             }
+                            if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
+                                echo "CI interruption timing: elapsed=${System.currentTimeMillis() - started}, timeout=${item.timeout_ms.longValue()}"
+                            }
                             if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
                                     && System.currentTimeMillis() - started < item.timeout_ms.longValue()) {
                                 throw e
