@@ -182,11 +182,9 @@ def runPipeline(Map args) {
                             if (e instanceof InterruptedException) {
                                 throw e
                             }
-                            if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
-                                boolean timeoutExceeded = e.causes.any { it.class.name.contains('TimeoutStepExecution') }
-                                if (!timeoutExceeded || System.currentTimeMillis() - started < item.timeout_ms.longValue()) {
-                                    throw e
-                                }
+                            if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
+                                    && System.currentTimeMillis() - started < item.timeout_ms.longValue()) {
+                                throw e
                             }
                             exitCode = 1
                             reason = e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
