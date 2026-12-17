@@ -57,7 +57,22 @@ def call(Map args) {
                 if (requireCommit) {
                     stage('Checkout exact commit') {
                         deleteDir()
-                        checkout scm
+                        if (args.scmUrl) {
+                            checkout([
+                                $class: 'GitSCM',
+                                branches: [[name: args.branchSpec ?: 'main']],
+                                doGenerateSubmoduleConfigurations: false,
+                                extensions: [],
+                                submoduleCfg: [],
+                                userRemoteConfigs: [[
+                                    url: args.scmUrl,
+                                    credentialsId: args.credentialsId ?: '',
+                                    refspec: args.refspec ?: '+refs/heads/*:refs/remotes/origin/*'
+                                ]]
+                            ])
+                        } else {
+                            checkout scm
+                        }
                         withNetworkRetry {
                             sh 'git fetch --force --tags origin "+refs/heads/*:refs/remotes/origin/*"'
                         }
