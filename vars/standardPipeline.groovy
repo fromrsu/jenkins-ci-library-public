@@ -126,12 +126,12 @@ def call(Map args) {
                                 String command = item.command instanceof List
                                     ? item.command.collect { shellQuote(it.toString()) }.join(' ')
                                     : item.command.toString()
-                                String stdout = "reports/ci/${stageId}.stdout.log"
-                                String stderr = "reports/ci/${stageId}.stderr.log"
+                                String stdout = "${env.WORKSPACE}/reports/ci/${stageId}.stdout.log"
+                                String stderr = "${env.WORKSPACE}/reports/ci/${stageId}.stderr.log"
                                 if ((item.shell ?: 'sh') == 'powershell') {
-                                    exitCode = powershell(script: "${command} > '${stdout}' 2> '${stderr}'", returnStatus: true)
+                                    exitCode = powershell(script: "& { ${command} } > '${stdout}' 2> '${stderr}'", returnStatus: true)
                                 } else {
-                                    exitCode = sh(script: "${command} > '${stdout}' 2> '${stderr}'", returnStatus: true)
+                                    exitCode = sh(script: "{ ${command} } > '${stdout}' 2> '${stderr}'", returnStatus: true)
                                 }
                             }
                         } catch (Exception e) {
