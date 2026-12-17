@@ -1,0 +1,144 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+@NonCPS
+def parseConfig(String text) {
+    new JsonSlurper().parseText(text)
+}
+
+@NonCPS
+def summaryJson(Object value) {
+    JsonOutput.prettyPrint(JsonOutput.toJson(value))
+}
+
+@NonCPS
+def shellQuote(String value) {
+    "'" + value.replace("'", "'\"'\"'") + "'"
+}
+
+def call(Map args) {
+    String agentLabel = args.agentLabel ?: 'pilot-linux'
+    String profile = args.profile ?: 'quick'
+    String configFile = args.configFile ?: 'ci/ci.config.json'
+    String commitSha = args.commitSha ?: ''
+    String rulesRevision = args.rulesRevision ?: ''
+    String requestId = args.requestId ?: ''
+    String revisionCommand = args.revisionCommand ?: ''
+    boolean requireCommit = args.requireCommit == null ? true : args.requireCommit
+    int timeoutMinutes = args.timeoutMinutes ?: 120
+    if (requireCommit || commitSha) {
+        if (!(commitSha ==~ /[0-9a-fA-F]{40}/)) {
+            error('commitSha must be an exact 40-character hexadecimal commit')
+        }
+    }
+    if (rulesRevision && !(rulesRevision ==~ /[0-9a-fA-F]{64}/)) {
+        error('rulesRevision must be a 64-character hexadecimal SHA-256')
+    }
+    if (args.requestIdRegex && !(requestId ==~ args.requestIdRegex)) {
+        error('requestId does not match the required identity format')
+    }
+    properties([disableConcurrentBuilds(), timestamps()])
+    def summary = null
+    node(agentLabel) {
+        timeout(time: timeoutMinutes, unit: 'MINUTES') {
+            try {
+                if (requireCommit) {
+                    stage('Checkout exact commit') {
+                        deleteDir()
+                        checkout scm
+                        withNetworkRetry {
+                            sh 'git fetch --force --tags origin "+refs/heads/*:refs/remotes/origin/*"'
+                        }
+                        sh "git checkout --force ${commitSha}"
+                        sh 'git clean -ffdx'
+                        if (revisionCommand) {
+                            String output = sh(script: revisionCommand, returnStdout: true).trim()
+                            def match = output =~ /[0-9a-f]{64}/
+                            if (!match.find() || match.group() != rulesRevision.toLowerCase()) {
+                                error('rulesRevision does not match the candidate commit')
+                            }
+                        }
+                    }
+                }
+                if (!fileExists(configFile)) {
+                    error("CI config is missing: ${configFile}")
+                }
+                def config = parseConfig(readFile(configFile))
+                if (config.schema_version != 'ci-config-v1' && config.schema_version != 'kmg-ci-config-v1') {
+                    error('Unsupported CI config schema')
+                }
+                def profileConfig = config.profiles[profile]
+                if (!profileConfig) {
+                    error("Unknown CI profile: ${profile}")
+                }
+                def results = []
+                def resultsById = [:]
+                profileConfig.stages.each { item ->
+                    String stageId = item.id
+                    def failedDependency = (item.depends_on ?: []).find { resultsById[it]?.status != 'PASS' }
+                    if (failedDependency) {
+                        def skipped = [id: stageId, status: 'SKIPPED', exit_code: null, duration_ms: 0L,
+                                       reason: "dependency_not_passed:${failedDependency}"]
+                        results << skipped
+                        resultsById[stageId] = skipped
+                        return
+                    }
+                    stage(stageId) {
+                        long started = System.currentTimeMillis()
+                        int exitCode = 0
+                        String reason = null
+                        try {
+                            timeout(time: item.timeout_ms, unit: 'MILLISECONDS') {
+                                String command = item.command instanceof List
+                                    ? item.command.collect { shellQuote(it.toString()) }.join(' ')
+                                    : item.command.toString()
+                                String stdout = "reports/ci/${stageId}.stdout.log"
+                                String stderr = "reports/ci/${stageId}.stderr.log"
+                                if ((item.shell ?: 'sh') == 'powershell') {
+                                    exitCode = powershell(script: "${command} > '${stdout}' 2> '${stderr}'", returnStatus: true)
+                                } else {
+                                    exitCode = sh(script: "${command} > '${stdout}' 2> '${stderr}'", returnStatus: true)
+                                }
+                            }
+                        } catch (Exception e) {
+                            exitCode = 1
+                            reason = e.class.simpleName
+                        }
+                        String status = exitCode == 0 ? 'PASS' : 'FAIL'
+                        if (exitCode != 0 && reason == null) {
+                            reason = 'command_failed'
+                        }
+                        def result = [id: stageId, status: status, exit_code: exitCode,
+                                      duration_ms: System.currentTimeMillis() - started,
+                                      reason: status == 'PASS' ? null : reason,
+                                      stdout_log: "reports/ci/${stageId}.stdout.log",
+                                      stderr_log: "reports/ci/${stageId}.stderr.log"]
+                        results << result
+                        resultsById[stageId] = result
+                    }
+                }
+                summary = [
+                    schema_version: 'ci-report-v1',
+                    request_id: requestId,
+                    commit: commitSha,
+                    profile: profile,
+                    rules_revision: rulesRevision,
+                    qualification: profileConfig.qualification,
+                    status: results.every { it.status == 'PASS' } ? 'PASS' : 'FAIL',
+                    stages: results
+                ]
+                writeFile file: 'reports/ci/summary.json', text: summaryJson(summary)
+                if (summary.status != 'PASS') {
+                    error("CI profile ${profile} failed")
+                }
+            } finally {
+                archiveAndClean(
+                    artifacts: 'reports/ci/**',
+                    summaryFile: 'reports/ci/summary.json',
+                    allowEmptyArchive: true
+                )
+            }
+        }
+    }
+    return summary
+}
