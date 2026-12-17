@@ -66,7 +66,7 @@ def runPipeline(Map args) {
             try {
                 if (requireCommit) {
                     stage('Checkout exact commit') {
-                        deleteDir()
+                        cleanWs()
                         if (args.scmUrl) {
                             checkout([
                                 $class: 'GitSCM',
