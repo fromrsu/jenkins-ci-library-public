@@ -162,6 +162,7 @@ def runPipeline(Map args) {
                         long started = System.currentTimeMillis()
                         int exitCode = 0
                         String reason = null
+                        Exception propagatedFailure = null
                         try {
                             timeout(time: item.timeout_ms, unit: 'MILLISECONDS') {
                                 String stdout = "${env.WORKSPACE}/reports/ci/${stageId}.stdout.log"
@@ -179,23 +180,21 @@ def runPipeline(Map args) {
                                 }
                             }
                         } catch (Exception e) {
-                            if (e instanceof InterruptedException) {
-                                throw e
-                            }
-                            if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException) {
-                                echo "CI interruption timing: elapsed=${System.currentTimeMillis() - started}, timeout=${item.timeout_ms.longValue()}"
-                            }
-                            if (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
-                                    && System.currentTimeMillis() - started < item.timeout_ms.longValue()) {
-                                throw e
-                            }
                             exitCode = 1
                             reason = e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
                                 ? 'timeout_exceeded'
                                 : e.class.simpleName
+                            if (e instanceof InterruptedException
+                                    || (e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException
+                                        && System.currentTimeMillis() - started < item.timeout_ms.longValue())) {
+                                propagatedFailure = e
+                            }
                             if (!(e instanceof org.jenkinsci.plugins.workflow.steps.FlowInterruptedException)) {
                                 echo "CI stage ${stageId} raised ${e.class.name}: ${e.message}"
                             }
+                        }
+                        if (propagatedFailure) {
+                            throw propagatedFailure
                         }
                         String status = exitCode == 0 ? 'PASS' : 'FAIL'
                         if (exitCode != 0 && reason == null) {
