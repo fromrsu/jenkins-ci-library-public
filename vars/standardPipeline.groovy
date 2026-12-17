@@ -171,20 +171,31 @@ def runPipeline(Map args) {
                                 String command = item.command instanceof List
                                     ? '& ' + item.command.collect { powerShellQuote(it.toString()) }.join(' ')
                                     : item.command.toString()
+                                String statusPath = "${env.WORKSPACE}/reports/ci/${stageId}.exit"
                                 String script = """
+\$ciStatusPath = ${powerShellQuote(statusPath)}
+Remove-Item -LiteralPath \$ciStatusPath -Force -ErrorAction SilentlyContinue
 \$ciJob = Start-Job -ScriptBlock {
     Set-Location -LiteralPath ${powerShellQuote(env.WORKSPACE)}
     ${command}
+    \$ciCode = if (\$null -eq \$LASTEXITCODE) { 0 } else { \$LASTEXITCODE }
+    Set-Content -LiteralPath ${powerShellQuote(statusPath)} -Value \$ciCode
 }
 if (-not (Wait-Job -Job \$ciJob -Timeout ${stageTimeoutSeconds})) {
+    Receive-Job -Job \$ciJob
     Stop-Job -Job \$ciJob
+    Receive-Job -Job \$ciJob
     Remove-Job -Job \$ciJob -Force
+    Remove-Item -LiteralPath \$ciStatusPath -Force -ErrorAction SilentlyContinue
     exit 124
 }
 Receive-Job -Job \$ciJob
 \$ciState = \$ciJob.State
+\$ciCode = if (Test-Path -LiteralPath \$ciStatusPath) { [int](Get-Content -LiteralPath \$ciStatusPath) } else { 1 }
 Remove-Job -Job \$ciJob
+Remove-Item -LiteralPath \$ciStatusPath -Force -ErrorAction SilentlyContinue
 if (\$ciState -ne 'Completed') { exit 1 }
+exit \$ciCode
 """
                                 exitCode = powershell(script: "& {\n${script}\n} > ${powerShellQuote(stdout)} 2> ${powerShellQuote(stderr)}", returnStatus: true)
                             } else {
