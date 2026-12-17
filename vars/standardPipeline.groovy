@@ -37,8 +37,9 @@ def call(Map args) {
     if (args.requestIdRegex && !(requestId ==~ args.requestIdRegex)) {
         error('requestId does not match the required identity format')
     }
-    properties([disableConcurrentBuilds(), timestamps()])
+    properties([disableConcurrentBuilds()])
     def summary = null
+    timestamps {
     node(agentLabel) {
         timeout(time: timeoutMinutes, unit: 'MINUTES') {
             try {
@@ -139,6 +140,7 @@ def call(Map args) {
                 )
             }
         }
+    }
     }
     return summary
 }
