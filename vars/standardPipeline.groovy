@@ -30,10 +30,14 @@ def shellQuote(String value) {
 def call(Map args) {
     if (args.environment) {
         withEnv(args.environment.collect { key, value -> "${key}=${value}" }) {
-            return call(args)
+            return runPipeline(args)
         }
         return
     }
+    return runPipeline(args)
+}
+
+def runPipeline(Map args) {
     String agentLabel = args.agentLabel ?: 'pilot-linux'
     String profile = args.profile ?: 'quick'
     String configFile = args.configFile ?: 'ci/ci.config.json'
