@@ -2,14 +2,40 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CI resource forecast",
   "type": "object",
-  "required": ["schema_version", "plan_id", "test_plan_sha256", "forecast", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"],
+  "required": ["schema_version", "plan_id", "test_plan_sha256", "forecast", "observed_duration", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"],
   "properties": {
     "schema_version": {"const": "resource-forecast-v1"},
-    "plan_id": {"type": "string"}, "test_plan_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
-    "forecast": {"type": "object"}, "budget": {"type": "object"},
+    "plan_id": {"type": "string"},
+    "test_plan_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+    "forecast": {
+      "type": "object",
+      "required": ["wall_seconds", "agent_minutes", "agents", "disk_mb", "manual_minutes"],
+      "properties": {
+        "wall_seconds": {"type": "number", "minimum": 0},
+        "agent_minutes": {"type": "number", "minimum": 0},
+        "agents": {"type": "integer", "minimum": 0},
+        "disk_mb": {"type": "number", "minimum": 0},
+        "manual_minutes": {"type": "number", "minimum": 0}
+      }
+    },
+    "observed_duration": {
+      "type": "object",
+      "required": ["sample_count", "p50_seconds", "p95_seconds", "status"],
+      "properties": {
+        "sample_count": {"type": "integer", "minimum": 0},
+        "p50_seconds": {"type": ["number", "null"]},
+        "p95_seconds": {"type": ["number", "null"]},
+        "status": {"enum": ["MEASURED", "UNVERIFIED"]}
+      }
+    },
+    "budget": {"type": "object"},
     "exceeded_dimensions": {"type": "array"},
     "case_ids_preserved": {"type": "array", "items": {"type": "string"}},
     "budget_exception_required": {"type": "boolean"},
     "budget_exception": {"type": ["object", "null"]}
-  }
+  },
+  "allOf": [{
+    "if": {"properties": {"budget_exception_required": {"const": true}}},
+    "then": {"properties": {"budget_exception": {"type": "object"}, "exceeded_dimensions": {"minItems": 1}}}
+  }]
 }

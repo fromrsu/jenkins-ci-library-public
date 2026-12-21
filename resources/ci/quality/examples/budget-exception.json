@@ -1,7 +1,7 @@
 {
   "schema_version": "budget-exception-v1",
   "plan_id": "synthetic-plan",
-  "test_plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2",
   "reason": "Forecast exceeds: wall_seconds",
   "forecast": {"wall_seconds": 50, "agent_minutes": 2, "disk_mb": 75},
   "current_budget": {"wall_seconds": 30, "agent_minutes": 5, "disk_mb": 100},

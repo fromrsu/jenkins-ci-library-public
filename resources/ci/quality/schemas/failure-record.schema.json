@@ -8,10 +8,16 @@
     "case_id": {"type": "string"},
     "status": {"enum": ["FAIL", "TIMEOUT", "ABORTED", "INVALID_EVIDENCE"]},
     "expected": {}, "actual": {}, "failed_step": {"type": "string"},
-    "first_error": {"type": "string"}, "category": {"type": "string"},
-    "confirmed_root_cause": {"type": "string"},
+    "first_error": {"type": "string", "minLength": 1}, "category": {"type": "string", "minLength": 1},
+    "confirmed_root_cause": {"type": "string", "minLength": 1},
     "diagnostic_hint": {"type": ["string", "null"]},
-    "evidence": {"type": "array", "items": {"type": "string"}},
+    "evidence": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "attempts": {"type": "array"}
-  }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"enum": ["FAIL", "TIMEOUT", "ABORTED"]}}},
+      "then": {"properties": {"evidence": {"minItems": 1}}}
+    }
+  ]
 }

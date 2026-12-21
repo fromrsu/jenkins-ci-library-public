@@ -2,7 +2,9 @@
 
 import argparse
 import copy
+import hashlib
 import json
+import math
 import re
 from collections import Counter
 from pathlib import Path
@@ -37,6 +39,14 @@ HASH_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
 class ContractError(ValueError):
     pass
+
+
+def canonical_plan_sha256(plan):
+    canonical = copy.deepcopy(plan)
+    canonical.get("identity", {})["test_plan_sha256"] = None
+    canonical.pop("budget_exception", None)
+    payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _is_human(actor, approver_type=None):
@@ -104,6 +114,8 @@ def validate_document(document):
     elif schema == "resource-forecast-v1":
         if document.get("budget_exception_required") and not document.get("budget_exception"):
             errors.append("budget exception is required when forecast exceeds budget")
+        if bool(document.get("exceeded_dimensions")) != bool(document.get("budget_exception_required")):
+            errors.append("budget_exception_required must match exceeded_dimensions")
     elif schema == "budget-exception-v1":
         if document.get("required_cases_removed"):
             errors.append("mandatory cases must not be removed by a budget exception")
@@ -123,6 +135,9 @@ def validate_document(document):
 
 def _validate_test_plan(document):
     errors = []
+    claimed_hash = document.get("identity", {}).get("test_plan_sha256")
+    if HASH_PATTERN.fullmatch(str(claimed_hash)) and claimed_hash != canonical_plan_sha256(document):
+        errors.append("identity.test_plan_sha256 does not match the canonical test plan")
     requirement_ids = {requirement.get("id") for requirement in document.get("requirements", [])}
     case_ids = [case.get("id") for case in document.get("cases", [])]
     if len(case_ids) != len(set(case_ids)):
@@ -139,6 +154,24 @@ def _validate_test_plan(document):
                 errors.append(f"case {case.get('id')} references unknown dependency {dependency}")
         if case.get("enforcement") not in ENFORCEMENT_LEVELS:
             errors.append(f"case {case.get('id')} has invalid enforcement")
+    dependencies = {case.get("id"): case.get("depends_on", []) for case in document.get("cases", [])}
+    visiting = set()
+    visited = set()
+
+    def visit(case_id):
+        if case_id in visiting:
+            errors.append(f"dependency cycle includes {case_id}")
+            return
+        if case_id in visited or case_id not in dependencies:
+            return
+        visiting.add(case_id)
+        for dependency in dependencies[case_id]:
+            visit(dependency)
+        visiting.remove(case_id)
+        visited.add(case_id)
+
+    for case_id in dependencies:
+        visit(case_id)
     return errors
 
 
@@ -173,25 +206,74 @@ def _validate_enablement(document):
             ])
             continue
         run_ids = activation.get("representative_run_ids", [])
-        if not isinstance(run_ids, list) or len(set(run_ids)) < 3:
-            errors.append(f"{path}.activation.representative_run_ids requires three unique runs")
+        runs = activation.get("representative_runs", [])
+        if not isinstance(run_ids, list) or len(set(run_ids)) < 3 or not isinstance(runs, list) or len(runs) < 3:
+            errors.append(f"{path}.activation.representative_runs requires three unique representative runs")
+        else:
+            run_evidence_ids = []
+            for run in runs:
+                run_evidence_ids.append(run.get("run_id"))
+                if run.get("check_id") != check_id or run.get("scope") not in check.get("scope", []):
+                    errors.append(f"{path}.activation representative run has wrong check or scope")
+                if run.get("status") != "PASS" or not run.get("summary_evidence"):
+                    errors.append(f"{path}.activation representative runs must be PASS with summary evidence")
+                if run.get("source_sha") != activation.get("source_sha") or run.get("tested_source_sha") != activation.get("source_sha"):
+                    errors.append(f"{path}.activation representative run is not bound to the candidate SHA")
+            if sorted(run_ids) != sorted(run_evidence_ids):
+                errors.append(f"{path}.activation representative_run_ids must match run evidence")
+        if not SHA_PATTERN.fullmatch(str(activation.get("source_sha", ""))) or activation.get("tested_source_sha") != activation.get("source_sha"):
+            errors.append(f"{path}.activation must identify the exact tested source SHA")
+        if not activation.get("implementation_author"):
+            errors.append(f"{path}.activation.implementation_author is required")
         if not _is_human(activation.get("approved_by"), activation.get("approver_type")):
             errors.append(f"{path}.activation.approved_by must be a human approver")
         if activation.get("approved_by") == activation.get("implementation_author"):
             errors.append(f"{path}.activation self-approval is forbidden")
-        if not activation.get("rollback_evidence"):
-            errors.append(f"{path}.activation.rollback_evidence is required")
+        rollback = activation.get("rollback_evidence", {})
+        if not isinstance(rollback, dict) or rollback.get("status") != "PASS" or not rollback.get("reference") or rollback.get("from_enforcement") != "blocking" or rollback.get("to_enforcement") != "advisory":
+            errors.append(f"{path}.activation.rollback_evidence must prove a retained blocking-to-advisory transition")
         if not activation.get("approved_at") or not check.get("blocking_since"):
             errors.append(f"{path}.activation.approved_at and blocking_since are required")
     return errors
 
 
+def _budget_execution_errors(plan):
+    if not plan.get("resource_budget"):
+        return []
+    forecast = build_resource_forecast(plan, plan["resource_budget"])
+    if not forecast["budget_exception_required"]:
+        return []
+    exception = plan.get("budget_exception")
+    if not exception:
+        return ["budget exception is required before execution"]
+    decision = exception.get("decision", {})
+    if decision.get("status") != "APPROVED":
+        return ["budget exception decision must be APPROVED before execution"]
+    if not _is_human(decision.get("decided_by"), decision.get("approver_type")):
+        return ["budget exception requires a human approver"]
+    if exception.get("test_plan_sha256") != canonical_plan_sha256(plan):
+        return ["budget exception is not bound to the unchanged test plan"]
+    if exception.get("required_cases_removed"):
+        return ["budget exception must not remove mandatory cases"]
+    return []
+
+
 def execute_plan(plan, runner):
-    identity_errors = _identity_errors(plan.get("identity"))
+    plan_errors = validate_document(plan)
     cases = plan.get("cases") or []
-    if identity_errors or not cases:
-        results = [_unverified_result(case, "invalid_plan_identity" if identity_errors else "zero_tests_found") for case in cases]
-        return aggregate_results(plan, results, plan_errors=identity_errors + ([] if cases else ["zero_tests_found"]))
+    if not cases:
+        plan_errors.append("zero_tests_found")
+    if plan_errors:
+        results = [_unverified_result(case, "invalid_test_plan") for case in cases]
+        return aggregate_results(plan, results, plan_errors=plan_errors)
+    budget_errors = _budget_execution_errors(plan)
+    if budget_errors:
+        results = [_unverified_result(case, "budget_decision_required") for case in cases]
+        summary = aggregate_results(plan, results)
+        summary["status"] = "FAIL"
+        summary["gate_status"] = "BLOCKED" if plan.get("default_enforcement") == "blocking" else "ADVISORY_FAIL"
+        summary["plan_errors"] = budget_errors
+        return summary
 
     results_by_id = {}
     results = []
@@ -231,16 +313,7 @@ def execute_plan(plan, runner):
                         "confirmed_root_cause": "UNKNOWN",
                         "evidence": [],
                     }
-                if not isinstance(result, dict) or result.get("status") not in RESULT_STATUSES:
-                    result = {
-                        "id": case["id"],
-                        "status": "INVALID_EVIDENCE",
-                        "actual": "invalid runner result",
-                        "first_error": "runner returned an unsupported result",
-                        "category": "INVALID_EVIDENCE",
-                        "confirmed_root_cause": "UNKNOWN",
-                        "evidence": [],
-                    }
+                result = _validate_runner_result(result, case)
                 result["id"] = case["id"]
                 result.setdefault("expected", case.get("expected"))
                 result.setdefault("actual", None)
@@ -258,6 +331,39 @@ def execute_plan(plan, runner):
     return summary
 
 
+def _validate_runner_result(result, case):
+    if not isinstance(result, dict) or result.get("status") not in RESULT_STATUSES:
+        return {
+            "id": case["id"],
+            "status": "INVALID_EVIDENCE",
+            "actual": "invalid runner result",
+            "first_error": "runner returned an unsupported result",
+            "category": "INVALID_EVIDENCE",
+            "confirmed_root_cause": "UNKNOWN",
+            "evidence": ["runner result validation"],
+        }
+    validated = result
+    original_status = validated["status"]
+    invalid_reason = None
+    if original_status == "PASS" and "tests_found" in validated and validated["tests_found"] <= 0:
+        invalid_reason = "runner discovered zero tests"
+    if original_status in {"FAIL", "TIMEOUT", "ABORTED"}:
+        if not validated.get("first_error") or not validated.get("category") or not validated.get("evidence"):
+            invalid_reason = "failure record requires first_error, category and evidence"
+    if invalid_reason:
+        return {
+            **validated,
+            "status": "INVALID_EVIDENCE",
+            "original_status": original_status,
+            "first_error": validated.get("first_error", invalid_reason),
+            "category": "INVALID_EVIDENCE",
+            "reason": invalid_reason,
+            "confirmed_root_cause": validated.get("confirmed_root_cause", "UNKNOWN"),
+            "evidence": validated.get("evidence", []),
+        }
+    return validated
+
+
 def _unverified_result(case, reason):
     return {
         "id": case.get("id"),
@@ -271,6 +377,24 @@ def _unverified_result(case, reason):
 def aggregate_results(plan, results, plan_errors=None):
     cases = {case["id"]: case for case in plan.get("cases", [])}
     results = copy.deepcopy(results)
+    plan_errors = list(plan_errors or [])
+    result_ids = [result.get("id") for result in results]
+    expected_ids = [case["id"] for case in plan.get("cases", []) if case.get("enforcement") != "off"]
+    missing_ids = [case_id for case_id in expected_ids if case_id not in result_ids]
+    unknown_ids = [case_id for case_id in result_ids if case_id not in cases]
+    if len(result_ids) != len(set(result_ids)):
+        plan_errors.append("duplicate case results")
+    if unknown_ids:
+        plan_errors.append("unknown case results: " + ", ".join(str(value) for value in unknown_ids))
+    if missing_ids:
+        plan_errors.append("missing mandatory case results: " + ", ".join(missing_ids))
+        for case_id in missing_ids:
+            results.append(_unverified_result(cases[case_id], "missing_case_result"))
+    for result in results:
+        if result.get("status") == "PASS" and "tests_found" in result and result["tests_found"] <= 0:
+            result["status"] = "INVALID_EVIDENCE"
+            result["original_status"] = "PASS"
+            result["reason"] = "zero tests discovered"
     failures = []
     for result in results:
         if result["status"] in {"FAIL", "TIMEOUT", "ABORTED", "INVALID_EVIDENCE"}:
@@ -314,7 +438,9 @@ def aggregate_results(plan, results, plan_errors=None):
         "failures": failures,
         "failure_groups": _failure_groups(failures),
         "counts": dict(Counter(statuses)),
-        "plan_errors": plan_errors or [],
+        "planned_case_ids": [case["id"] for case in plan.get("cases", [])],
+        "planned_mandatory_case_ids": [case["id"] for case in plan.get("cases", []) if case.get("mandatory")],
+        "plan_errors": plan_errors,
         "executed_case_ids": [],
         "retried_case_ids": [],
     }
@@ -330,20 +456,36 @@ def _failure_groups(failures):
     return list(groups.values())
 
 
+def _percentile(samples, percentile):
+    if not samples:
+        return None
+    return samples[max(0, math.ceil(percentile * len(samples) / 100) - 1)]
+
+
 def build_resource_forecast(plan, budget):
     cases = plan.get("cases", [])
     forecast_values = {
         "wall_seconds": sum(int(case.get("estimated_wall_seconds", 0)) for case in cases),
         "agent_minutes": sum(float(case.get("estimated_agent_minutes", 0)) for case in cases),
+        "agents": max((int(case.get("estimated_agents", 1)) for case in cases), default=0),
         "disk_mb": sum(int(case.get("estimated_disk_mb", 0)) for case in cases),
+        "manual_minutes": sum(float(case.get("estimated_manual_minutes", 0)) for case in cases),
+    }
+    samples = sorted(float(sample) for case in cases for sample in case.get("duration_samples_seconds", []))
+    observed_duration = {
+        "sample_count": len(samples),
+        "p50_seconds": _percentile(samples, 50),
+        "p95_seconds": _percentile(samples, 95),
+        "status": "MEASURED" if samples else "UNVERIFIED",
     }
     exceeded = [name for name, value in forecast_values.items() if name in budget and value > budget[name]]
     forecast = {
         "schema_version": "resource-forecast-v1",
         "plan_id": plan.get("plan_id"),
-        "test_plan_sha256": plan.get("identity", {}).get("test_plan_sha256"),
+        "test_plan_sha256": canonical_plan_sha256(plan),
         "estimation_method": "conservative_sequential_sum",
         "forecast": forecast_values,
+        "observed_duration": observed_duration,
         "budget": copy.deepcopy(budget),
         "exceeded_dimensions": exceeded,
         "case_ids_preserved": [case["id"] for case in cases],
@@ -365,7 +507,7 @@ def _new_budget_exception(plan, exceeded, forecast_values, budget):
     return {
         "schema_version": "budget-exception-v1",
         "plan_id": plan.get("plan_id"),
-        "test_plan_sha256": plan.get("identity", {}).get("test_plan_sha256"),
+        "test_plan_sha256": canonical_plan_sha256(plan),
         "reason": "Forecast exceeds: " + ", ".join(exceeded),
         "forecast": forecast_values,
         "current_budget": copy.deepcopy(budget),
@@ -398,10 +540,56 @@ def decide_budget_exception(exception, decision):
     decided["decision"].update({
         "status": "APPROVED",
         "decided_by": decision["decided_by"],
+        "approver_type": "human",
         "decided_at": decision["decided_at"],
         "selected_option_id": decision["selected_option_id"],
     })
     return decided
+
+
+def _summary_evidence_errors(summary, identity):
+    errors = []
+    if summary.get("identity") != identity:
+        errors.append("summary identity does not match release identity")
+    results = summary.get("results", [])
+    if not results:
+        errors.append("summary contains no test results")
+    result_ids = [result.get("id") for result in results]
+    if len(result_ids) != len(set(result_ids)):
+        errors.append("summary contains duplicate results")
+    mandatory_ids = summary.get("planned_mandatory_case_ids", [])
+    if not mandatory_ids:
+        errors.append("summary does not identify planned mandatory cases")
+    missing = [case_id for case_id in mandatory_ids if case_id not in result_ids]
+    if missing:
+        errors.append("summary is missing mandatory results: " + ", ".join(missing))
+    if summary.get("plan_errors"):
+        errors.append("summary contains plan or evidence errors")
+    for result in results:
+        if result.get("status") == "PASS" and "tests_found" in result and result["tests_found"] <= 0:
+            errors.append("summary contains a zero-test PASS")
+    if summary.get("status") == "PASS" and any(result.get("status") != "PASS" for result in results):
+        errors.append("summary PASS is inconsistent with case results")
+    return errors
+
+
+def _approval_errors(approval, kind, identity, implementation_author):
+    errors = []
+    prefix = f"{kind} approval"
+    for field in ("decision", "approved_by", "approver_type", "approved_at", "subject_sha256", "implementation_author", "reference"):
+        if not approval.get(field):
+            errors.append(f"{prefix} missing {field}")
+    if approval.get("decision") != "APPROVED":
+        errors.append(f"{prefix} decision is not APPROVED")
+    if not _is_human(approval.get("approved_by"), approval.get("approver_type")):
+        errors.append(f"{prefix} requires a human")
+    if approval.get("approved_by") == implementation_author:
+        errors.append(f"{prefix} self-approval is forbidden")
+    if approval.get("implementation_author") != implementation_author:
+        errors.append(f"{prefix} implementation author does not match")
+    if approval.get("subject_sha256") != identity.get("artifact_sha256"):
+        errors.append(f"{prefix} is not bound to the release artifact")
+    return errors
 
 
 def evaluate_release_gate(manifest):
@@ -411,39 +599,45 @@ def evaluate_release_gate(manifest):
     reasons.extend(identity_errors)
     summary = manifest.get("summary", {})
     results = summary.get("results", [])
+    summary_errors = _summary_evidence_errors(summary, identity)
+    reasons.extend(summary_errors)
     sandbox = manifest.get("sandbox", {})
     if sandbox.get("artifact_sha256") != identity.get("artifact_sha256"):
         reasons.append("sandbox artifact does not match release artifact")
     approvals = manifest.get("approvals", [])
     implementation_author = manifest.get("implementation_author")
     blocking_checks = [check for check in manifest.get("checks", []) if check.get("enforcement") == "blocking"]
+    blocking_ids = {check.get("id") for check in blocking_checks}
     for check in blocking_checks:
         check_id = check.get("id")
         if check_id in {"design", "sandbox", "production"}:
             approval = next((item for item in approvals if item.get("kind") == check_id), None)
             if not approval:
                 reasons.append(f"missing {check_id} approval")
-            elif not _is_human(approval.get("approved_by"), approval.get("approver_type")):
-                reasons.append(f"{check_id} approval requires a human")
-            elif approval.get("approved_by") == implementation_author:
-                reasons.append(f"{check_id} self-approval is forbidden")
+            else:
+                reasons.extend(_approval_errors(approval, check_id, identity, implementation_author))
         elif not any(result.get("id") == check_id and result.get("status") == "PASS" for result in results):
             reasons.append(f"blocking check did not pass: {check_id}")
-    if any(check.get("id") == "production" for check in blocking_checks):
+    if "design" in blocking_ids and not manifest.get("design_references"):
+        reasons.append("design gate requires design references")
+    if "sandbox" in blocking_ids and sandbox.get("status") != "PASS":
+        reasons.append("sandbox gate requires sandbox acceptance")
+    if "production" in blocking_ids:
         if summary.get("status") != "PASS" or not results or any(result.get("status") != "PASS" for result in results):
             reasons.append("production requires a complete passing quality summary")
         if sandbox.get("status") != "PASS":
             reasons.append("production requires sandbox acceptance")
-        if manifest.get("rollback", {}).get("status") != "READY":
-            reasons.append("production requires a ready rollback")
+        rollback = manifest.get("rollback", {})
+        if rollback.get("status") != "READY" or not rollback.get("reference"):
+            reasons.append("production requires a ready rollback with evidence reference")
     if reasons and blocking_checks:
         gate_status = "BLOCKED"
-    elif summary.get("status") == "PASS" and not identity_errors:
+    elif summary.get("status") == "PASS" and not identity_errors and not summary_errors:
         gate_status = "PASS"
     else:
         gate_status = "ADVISORY_FAIL"
     status = summary.get("status", "INVALID_EVIDENCE")
-    if identity_errors or sandbox.get("artifact_sha256") != identity.get("artifact_sha256"):
+    if identity_errors or summary_errors or sandbox.get("artifact_sha256") != identity.get("artifact_sha256"):
         status = "INVALID_EVIDENCE"
     return {
         "schema_version": "release-gate-result-v1",
@@ -461,6 +655,51 @@ def find_undeclared_ui_states(registry):
         for state in screen.get("states", [])
         if state.get("design_coverage") == "UNDECLARED_UI_STATE"
     ]
+
+
+def transition_enablement(document, check_id, target_enforcement, evidence, activation=None):
+    if target_enforcement not in {"advisory", "blocking"} or not evidence:
+        raise ContractError("transition requires advisory/blocking and retained evidence")
+    transitioned = copy.deepcopy(document)
+    check = next((item for item in transitioned.get("checks", []) if item.get("id") == check_id), None)
+    if not check:
+        raise ContractError("unknown check for enablement transition")
+    check["enforcement"] = target_enforcement
+    check["activation"] = copy.deepcopy(activation) if target_enforcement == "blocking" else None
+    check["blocking_since"] = activation.get("approved_at", "")[:10] if target_enforcement == "blocking" and activation else None
+    check.setdefault("activation_history", []).append({"enforcement": target_enforcement, "evidence": evidence})
+    errors = validate_document(transitioned)
+    if errors:
+        raise ContractError("; ".join(errors))
+    return transitioned
+
+
+def _synthetic_activation(check_id):
+    runs = [{
+        "run_id": f"run-{index}",
+        "check_id": check_id,
+        "scope": "synthetic",
+        "source_sha": "a" * 40,
+        "tested_source_sha": "a" * 40,
+        "status": "PASS",
+        "summary_evidence": f"evidence/run-{index}/summary.json",
+    } for index in range(1, 4)]
+    return {
+        "source_sha": "a" * 40,
+        "tested_source_sha": "a" * 40,
+        "representative_run_ids": [run["run_id"] for run in runs],
+        "representative_runs": runs,
+        "approved_by": "human:owner",
+        "approver_type": "human",
+        "approved_at": "2026-12-21T00:00:00Z",
+        "implementation_author": "human:developer",
+        "rollback_evidence": {
+            "from_enforcement": "blocking",
+            "to_enforcement": "advisory",
+            "status": "PASS",
+            "reference": "evidence/rollback.json",
+        },
+    }
 
 
 def run_synthetic():
@@ -485,6 +724,8 @@ def run_synthetic():
             _synthetic_case("long-operation", []),
         ],
     }
+
+    plan["identity"]["test_plan_sha256"] = canonical_plan_sha256(plan)
 
     def runner(case):
         case_id = case["id"]
@@ -528,13 +769,15 @@ def run_synthetic():
             "effective_from": "2026-12-21",
             "blocking_since": None,
             "activation": None,
-            "activation_history": [
-                {"enforcement": "advisory", "evidence": "evidence/advisory.json"},
-                {"enforcement": "blocking", "evidence": "evidence/blocking-simulation.json"},
-                {"enforcement": "advisory", "evidence": "evidence/rollback.json"},
-            ],
+            "activation_history": [],
         }],
     }
+    enablement = transition_enablement(enablement, "synthetic.rollback", "advisory", "evidence/advisory.json")
+    enablement = transition_enablement(
+        enablement, "synthetic.rollback", "blocking", "evidence/blocking-simulation.json",
+        activation=_synthetic_activation("synthetic.rollback"),
+    )
+    enablement = transition_enablement(enablement, "synthetic.rollback", "advisory", "evidence/rollback.json")
     release_manifest = {
         "schema_version": "release-manifest-v1",
         "project": "SYNTHETIC",
@@ -549,6 +792,14 @@ def run_synthetic():
     }
     release_gate = evaluate_release_gate(release_manifest)
     undeclared = find_undeclared_ui_states({"screens": [{"id": "synthetic", "states": [{"id": "intermediate", "design_coverage": "UNDECLARED_UI_STATE"}]}]})
+    pending_plan = copy.deepcopy(plan)
+    pending_plan["resource_budget"] = {"wall_seconds": 1}
+    pending_plan["identity"]["test_plan_sha256"] = canonical_plan_sha256(pending_plan)
+    pending_plan["budget_exception"] = build_resource_forecast(pending_plan, pending_plan["resource_budget"])["budget_exception"]
+    pending_summary = execute_plan(pending_plan, lambda case: {"status": "PASS"})
+    incomplete_plan = copy.deepcopy(plan)
+    incomplete_summary = aggregate_results(incomplete_plan, [{"id": "mandatory-pass", "status": "PASS"}])
+    zero_test_summary = execute_plan(plan, lambda case: {"status": "PASS", "tests_found": 0})
     assertions = {
         "ordinary_failure_remains_failure": summary["status"] == "FAIL",
         "advisory_does_not_block": summary["gate_status"] == "ADVISORY_FAIL",
@@ -561,6 +812,9 @@ def run_synthetic():
         "rollback_evidence_retained": [item["enforcement"] for item in enablement["checks"][0]["activation_history"]] == ["advisory", "blocking", "advisory"],
         "undeclared_ui_state_visible": undeclared == ["synthetic/intermediate"],
         "release_advisory_failure_visible": release_gate["status"] == "FAIL" and release_gate["gate_status"] == "ADVISORY_FAIL",
+        "pending_budget_cannot_execute": pending_summary["status"] == "FAIL" and not pending_summary["executed_case_ids"],
+        "incomplete_summary_is_invalid": incomplete_summary["status"] == "INVALID_EVIDENCE",
+        "zero_discovered_tests_is_invalid": zero_test_summary["status"] == "INVALID_EVIDENCE",
     }
     validation = {
         "schema_version": "synthetic-validation-v1",
@@ -615,7 +869,7 @@ def main(argv=None):
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
         result = evaluate_release_gate(manifest)
         print(json.dumps(result, indent=2, sort_keys=True))
-        return 0 if result["gate_status"] == "PASS" else (2 if result["gate_status"] == "BLOCKED" else 1)
+        return 2 if result["gate_status"] == "BLOCKED" else 0
 
     evidence = run_synthetic()
     _write_json(args.output / "summary.json", evidence["summary"])

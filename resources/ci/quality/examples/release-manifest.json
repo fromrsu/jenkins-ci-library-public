@@ -6,16 +6,47 @@
     "tested_source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "pipeline_library_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "test_plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2"
   },
   "implementation_author": "human:developer",
-  "summary": {"status": "PASS", "gate_status": "PASS", "results": [{"id": "task-persistence", "status": "PASS"}]},
+  "summary": {
+    "status": "PASS",
+    "gate_status": "PASS",
+    "identity": {
+      "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tested_source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pipeline_library_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2"
+    },
+    "planned_mandatory_case_ids": ["task-persistence"],
+    "plan_errors": [],
+    "results": [{"id": "task-persistence", "status": "PASS", "tests_found": 1}]
+  },
   "checks": [{"id": "production", "enforcement": "advisory"}],
   "design_references": [{"type": "image", "uri": "design/task-card.png", "revision": "v1"}],
   "sandbox": {"status": "PASS", "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
   "rollback": {"status": "READY", "reference": "rollback/plan.json"},
   "approvals": [
-    {"kind": "sandbox", "approved_by": "human:reviewer", "approver_type": "human"},
-    {"kind": "production", "approved_by": "human:owner", "approver_type": "human"}
+    {
+      "kind": "sandbox",
+      "decision": "APPROVED",
+      "approved_by": "human:reviewer",
+      "approver_type": "human",
+      "approved_at": "2026-12-21T00:00:00Z",
+      "subject_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "implementation_author": "human:developer",
+      "reference": "evidence/sandbox-approval.json"
+    },
+    {
+      "kind": "production",
+      "decision": "APPROVED",
+      "approved_by": "human:owner",
+      "approver_type": "human",
+      "approved_at": "2026-12-21T00:00:00Z",
+      "subject_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "implementation_author": "human:developer",
+      "reference": "evidence/production-approval.json"
+    }
   ]
 }
