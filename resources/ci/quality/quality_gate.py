@@ -623,17 +623,18 @@ def _summary_evidence_errors(summary, identity):
     unknown = [case_id for case_id in result_ids if case_id not in planned_ids]
     if unknown:
         errors.append("summary contains unknown results: " + ", ".join(str(value) for value in unknown))
-    expected_counts = dict(Counter(result.get("status") for result in results))
-    if summary.get("counts") and summary["counts"] != expected_counts:
-        errors.append("summary counts are inconsistent with case results")
     if summary.get("plan_errors"):
         errors.append("summary contains plan or evidence errors")
     for result in results:
         if not isinstance(result.get("status"), str) or result.get("status") not in RESULT_STATUSES:
             result["status"] = "INVALID_EVIDENCE"
             result["reason"] = "invalid result status"
+            errors.append("summary contains an invalid result status")
         if result.get("status") == "PASS" and "tests_found" in result and _invalid_test_count(result["tests_found"]):
             errors.append("summary contains a zero-test PASS")
+    expected_counts = dict(Counter(result.get("status") for result in results))
+    if summary.get("counts") and summary["counts"] != expected_counts:
+        errors.append("summary counts are inconsistent with case results")
     if summary.get("status") == "PASS" and any(result.get("status") != "PASS" for result in results):
         errors.append("summary PASS is inconsistent with case results")
     return errors

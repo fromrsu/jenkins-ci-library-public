@@ -491,6 +491,17 @@ class SecondReviewRegressionTest(unittest.TestCase):
         malformed_status = quality_gate.execute_plan(plan(), lambda item: {"status": []})
         self.assertEqual("INVALID_EVIDENCE", malformed_status["status"])
 
+    def test_malformed_release_status_is_normalized_before_counting(self):
+        for malformed in ([], {}):
+            with self.subTest(malformed=malformed):
+                document = ReleaseGateTest().manifest("blocking")
+                document["summary"]["results"][0]["status"] = malformed
+                errors = quality_gate.validate_document(document)
+                self.assertTrue(any("status" in error for error in errors), errors)
+                result = quality_gate.evaluate_release_gate(document)
+                self.assertEqual("INVALID_EVIDENCE", result["status"])
+                self.assertEqual("BLOCKED", result["gate_status"])
+
 
 class ContractExamplesTest(unittest.TestCase):
     def test_all_examples_are_valid_and_have_matching_json_schemas(self):
