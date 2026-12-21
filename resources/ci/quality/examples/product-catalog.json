@@ -1,0 +1,15 @@
+{
+  "schema_version": "product-catalog-v1",
+  "project": "SYNTHETIC",
+  "catalog_version": 1,
+  "capabilities": [
+    {
+      "id": "tasks",
+      "title": "Task management",
+      "owner": "human:owner",
+      "critical_flow_ids": ["task-edit"],
+      "related_components": ["task-api", "task-card", "settings"],
+      "invariants": ["Persisted values survive reload", "Permissions are enforced"]
+    }
+  ]
+}

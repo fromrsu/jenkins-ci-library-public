@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mandatory budget exception decision",
+  "type": "object",
+  "required": ["schema_version", "plan_id", "test_plan_sha256", "reason", "forecast", "current_budget", "required_cases_removed", "decision"],
+  "properties": {
+    "schema_version": {"const": "budget-exception-v1"},
+    "required_cases_removed": {"type": "array", "maxItems": 0},
+    "decision": {
+      "type": "object",
+      "required": ["status", "decided_by", "decided_at", "selected_option_id", "options", "recommendation"],
+      "properties": {
+        "status": {"enum": ["PENDING", "APPROVED", "REJECTED"]},
+        "options": {"type": "array", "minItems": 2},
+        "recommendation": {
+          "type": "object", "required": ["option_id", "rationale"],
+          "properties": {"option_id": {"type": "string"}, "rationale": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Release evidence manifest",
+  "type": "object",
+  "required": ["schema_version", "project", "identity", "implementation_author", "summary", "checks", "design_references", "sandbox", "rollback", "approvals"],
+  "properties": {
+    "schema_version": {"const": "release-manifest-v1"},
+    "project": {"type": "string"}, "identity": {"type": "object"},
+    "implementation_author": {"type": "string"}, "summary": {"type": "object"},
+    "checks": {"type": "array"}, "design_references": {"type": "array"},
+    "sandbox": {
+      "type": "object", "required": ["status", "artifact_sha256"],
+      "properties": {"status": {"enum": ["PASS", "FAIL", "UNVERIFIED"]}, "artifact_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}}
+    },
+    "rollback": {"type": "object", "required": ["status", "reference"]},
+    "approvals": {"type": "array"}
+  }
+}

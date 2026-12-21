@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Actionable test failure record",
+  "type": "object",
+  "required": ["schema_version", "case_id", "status", "expected", "actual", "failed_step", "first_error", "category", "confirmed_root_cause", "evidence", "attempts"],
+  "properties": {
+    "schema_version": {"const": "failure-record-v1"},
+    "case_id": {"type": "string"},
+    "status": {"enum": ["FAIL", "TIMEOUT", "ABORTED", "INVALID_EVIDENCE"]},
+    "expected": {}, "actual": {}, "failed_step": {"type": "string"},
+    "first_error": {"type": "string"}, "category": {"type": "string"},
+    "confirmed_root_cause": {"type": "string"},
+    "diagnostic_hint": {"type": ["string", "null"]},
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "attempts": {"type": "array"}
+  }
+}

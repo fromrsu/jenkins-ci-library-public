@@ -1,0 +1,20 @@
+{
+  "schema_version": "budget-exception-v1",
+  "plan_id": "synthetic-plan",
+  "test_plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "reason": "Forecast exceeds: wall_seconds",
+  "forecast": {"wall_seconds": 50, "agent_minutes": 2, "disk_mb": 75},
+  "current_budget": {"wall_seconds": 30, "agent_minutes": 5, "disk_mb": 100},
+  "required_cases_removed": [],
+  "decision": {
+    "status": "PENDING",
+    "decided_by": "HUMAN_REQUIRED",
+    "decided_at": null,
+    "selected_option_id": null,
+    "options": [
+      {"option_id": "increase_time", "description": "Increase wall-time budget", "tradeoff": "Longer feedback"},
+      {"option_id": "split_release", "description": "Split release without deleting checks", "tradeoff": "More coordination"}
+    ],
+    "recommendation": {"option_id": "increase_time", "rationale": "Preserve all mandatory checks for this small forecast overrun"}
+  }
+}

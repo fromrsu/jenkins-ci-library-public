@@ -1,0 +1,348 @@
+import copy
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+MODULE_PATH = Path(__file__).parents[1] / "resources" / "ci" / "quality" / "quality_gate.py"
+SPEC = importlib.util.spec_from_file_location("quality_gate", MODULE_PATH)
+quality_gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(quality_gate)
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+HASH_A = "a" * 64
+HASH_B = "b" * 64
+
+
+def identity():
+    return {
+        "source_sha": SHA_A,
+        "tested_source_sha": SHA_A,
+        "pipeline_library_sha": SHA_B,
+        "artifact_sha256": HASH_A,
+        "test_plan_sha256": HASH_B,
+    }
+
+
+def case(case_id, dependencies=None, enforcement="advisory", mandatory=True):
+    return {
+        "id": case_id,
+        "requirement_ids": ["REQ-1"],
+        "depends_on": dependencies or [],
+        "mandatory": mandatory,
+        "enforcement": enforcement,
+        "expected": "expected " + case_id,
+        "estimated_wall_seconds": 10,
+        "estimated_agent_minutes": 1,
+        "estimated_disk_mb": 20,
+    }
+
+
+def plan(cases=None, enforcement="advisory"):
+    return {
+        "schema_version": "sprint-test-plan-v1",
+        "plan_id": "synthetic-plan",
+        "project": "SYNTHETIC",
+        "identity": identity(),
+        "requirements": [{"id": "REQ-1", "acceptance_criteria": ["works"]}],
+        "cases": cases if cases is not None else [case("pass")],
+        "default_enforcement": enforcement,
+    }
+
+
+def passed(case_id):
+    return {"id": case_id, "status": "PASS", "actual": "expected " + case_id, "duration_ms": 100}
+
+
+class QualityGateModuleTest(unittest.TestCase):
+    def test_module_exists(self):
+        self.assertTrue(MODULE_PATH.is_file(), f"missing module: {MODULE_PATH}")
+
+
+class EnablementValidationTest(unittest.TestCase):
+    def manifest(self):
+        return {
+            "schema_version": "enablement-v1",
+            "project": "SYNTHETIC",
+            "manifest_version": 1,
+            "effective_from": "2026-12-21",
+            "checks": [{
+                "id": "synthetic.check",
+                "enforcement": "advisory",
+                "scope": ["pull_request"],
+                "owner": "human:owner",
+                "effective_from": "2026-12-21",
+                "blocking_since": None,
+                "activation": None,
+            }],
+        }
+
+    def test_advisory_manifest_does_not_require_activation_evidence(self):
+        self.assertEqual([], quality_gate.validate_document(self.manifest()))
+
+    def test_blocking_requires_representative_runs_human_approval_and_rollback(self):
+        document = self.manifest()
+        document["checks"][0]["enforcement"] = "blocking"
+        errors = quality_gate.validate_document(document)
+        self.assertTrue(any("representative_run_ids" in error for error in errors), errors)
+        self.assertTrue(any("approved_by" in error for error in errors), errors)
+        self.assertTrue(any("rollback_evidence" in error for error in errors), errors)
+
+    def test_ai_cannot_approve_blocking_activation(self):
+        document = self.manifest()
+        check = document["checks"][0]
+        check.update({
+            "enforcement": "blocking",
+            "blocking_since": "2026-12-21",
+            "activation": {
+                "representative_run_ids": ["run-1", "run-2", "run-3"],
+                "approved_by": "ai:assistant",
+                "approver_type": "ai",
+                "approved_at": "2026-12-21T00:00:00Z",
+                "rollback_evidence": "evidence/rollback.json",
+                "implementation_author": "human:developer",
+            },
+        })
+        errors = quality_gate.validate_document(document)
+        self.assertTrue(any("human" in error for error in errors), errors)
+
+    def test_rollback_to_advisory_retains_activation_history(self):
+        document = self.manifest()
+        check = document["checks"][0]
+        check["activation_history"] = [
+            {"enforcement": "advisory", "evidence": "evidence/run-1.json"},
+            {"enforcement": "blocking", "evidence": "evidence/run-2.json"},
+            {"enforcement": "advisory", "evidence": "evidence/rollback.json"},
+        ]
+        self.assertEqual([], quality_gate.validate_document(document))
+        self.assertEqual(3, len(document["activation_history"] if "activation_history" in document else check["activation_history"]))
+
+
+class ExecutionTest(unittest.TestCase):
+    def test_independent_case_runs_after_failure_and_dependent_case_is_skipped(self):
+        document = plan([
+            case("failed"),
+            case("dependent", ["failed"]),
+            case("independent"),
+        ])
+
+        def runner(item):
+            if item["id"] == "failed":
+                return {
+                    "id": "failed",
+                    "status": "FAIL",
+                    "actual": "different",
+                    "first_error": "assertion: expected failed, got different",
+                    "category": "ASSERTION",
+                    "diagnostic_hint": "inspect value mapping",
+                    "confirmed_root_cause": "UNKNOWN",
+                    "evidence": ["evidence/failed.log"],
+                    "duration_ms": 100,
+                }
+            return passed(item["id"])
+
+        summary = quality_gate.execute_plan(document, runner)
+        self.assertEqual("FAIL", summary["status"])
+        self.assertEqual("ADVISORY_FAIL", summary["gate_status"])
+        self.assertEqual("SKIPPED_DEPENDENCY", summary["results"][1]["status"])
+        self.assertEqual("PASS", summary["results"][2]["status"])
+        self.assertEqual(["failed", "independent"], summary["executed_case_ids"])
+        failure = summary["failures"][0]
+        for field in ("expected", "actual", "first_error", "category", "confirmed_root_cause", "evidence"):
+            self.assertIn(field, failure)
+        self.assertEqual("UNKNOWN", failure["confirmed_root_cause"])
+
+    def test_blocking_failure_blocks_without_hiding_advisory_failure(self):
+        document = plan([case("blocked", enforcement="blocking"), case("advisory")])
+        summary = quality_gate.execute_plan(document, lambda item: {
+            "id": item["id"], "status": "FAIL", "actual": "bad",
+            "expected": item["expected"], "first_error": "boom",
+            "category": "ASSERTION", "confirmed_root_cause": "UNKNOWN", "evidence": [],
+        })
+        self.assertEqual("FAIL", summary["status"])
+        self.assertEqual("BLOCKED", summary["gate_status"])
+        self.assertEqual(2, len(summary["failures"]))
+
+    def test_zero_tests_is_invalid_evidence_not_pass(self):
+        summary = quality_gate.execute_plan(plan([]), lambda item: passed(item["id"]))
+        self.assertEqual("INVALID_EVIDENCE", summary["status"])
+        self.assertNotEqual("PASS", summary["gate_status"])
+
+    def test_candidate_identity_mismatch_does_not_execute_cases(self):
+        document = plan()
+        document["identity"]["tested_source_sha"] = SHA_B
+        called = []
+        summary = quality_gate.execute_plan(document, lambda item: called.append(item["id"]))
+        self.assertEqual("INVALID_EVIDENCE", summary["status"])
+        self.assertEqual([], called)
+
+    def test_retry_history_does_not_hide_original_failure(self):
+        document = plan()
+        summary = quality_gate.execute_plan(document, lambda item: {
+            "id": item["id"], "status": "PASS", "actual": item["expected"],
+            "attempts": [{"status": "FAIL", "first_error": "original"}, {"status": "PASS"}],
+        })
+        self.assertEqual("FAIL", summary["results"][0]["attempts"][0]["status"])
+        self.assertTrue(summary["retried_case_ids"])
+
+
+class BudgetTest(unittest.TestCase):
+    def test_over_budget_preserves_cases_and_requires_explicit_decision(self):
+        document = plan([case("one"), case("two")])
+        forecast = quality_gate.build_resource_forecast(document, {
+            "wall_seconds": 5, "agent_minutes": 100, "disk_mb": 100,
+        })
+        self.assertEqual(["one", "two"], [item["id"] for item in document["cases"]])
+        self.assertTrue(forecast["budget_exception_required"])
+        exception = forecast["budget_exception"]
+        self.assertEqual("PENDING", exception["decision"]["status"])
+        self.assertEqual("HUMAN_REQUIRED", exception["decision"]["decided_by"])
+        self.assertGreaterEqual(len(exception["decision"]["options"]), 2)
+        self.assertIn("option_id", exception["decision"]["recommendation"])
+        self.assertIn("rationale", exception["decision"]["recommendation"])
+        with self.assertRaises(quality_gate.ContractError):
+            quality_gate.decide_budget_exception(exception, {
+                "selected_option_id": "increase_time", "decided_by": "ai:assistant",
+                "approver_type": "ai", "test_plan_sha256": HASH_B,
+            })
+
+    def test_human_budget_decision_is_bound_to_unchanged_plan(self):
+        forecast = quality_gate.build_resource_forecast(plan(), {"wall_seconds": 1})
+        decided = quality_gate.decide_budget_exception(forecast["budget_exception"], {
+            "selected_option_id": "increase_time",
+            "decided_by": "human:owner",
+            "approver_type": "human",
+            "decided_at": "2026-12-21T00:00:00Z",
+            "test_plan_sha256": HASH_B,
+        })
+        self.assertEqual("APPROVED", decided["decision"]["status"])
+        with self.assertRaises(quality_gate.ContractError):
+            quality_gate.decide_budget_exception(forecast["budget_exception"], {
+                "selected_option_id": "increase_time", "decided_by": "human:owner",
+                "approver_type": "human", "test_plan_sha256": HASH_A,
+            })
+
+
+class ReleaseGateTest(unittest.TestCase):
+    def manifest(self, enforcement="advisory"):
+        return {
+            "schema_version": "release-manifest-v1",
+            "project": "SYNTHETIC",
+            "identity": identity(),
+            "implementation_author": "human:developer",
+            "summary": {"status": "PASS", "gate_status": "PASS", "results": [passed("product")]},
+            "checks": [{"id": "production", "enforcement": enforcement}],
+            "design_references": [],
+            "sandbox": {"status": "PASS", "artifact_sha256": HASH_A},
+            "rollback": {"status": "READY", "reference": "rollback/plan.json"},
+            "approvals": [
+                {"kind": "sandbox", "approved_by": "human:reviewer", "approver_type": "human"},
+                {"kind": "production", "approved_by": "human:owner", "approver_type": "human"},
+            ],
+        }
+
+    def test_advisory_failure_does_not_block_but_remains_failure(self):
+        document = self.manifest()
+        document["summary"]["status"] = "FAIL"
+        document["summary"]["results"][0]["status"] = "FAIL"
+        result = quality_gate.evaluate_release_gate(document)
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual("ADVISORY_FAIL", result["gate_status"])
+
+    def test_matching_candidate_with_human_approvals_passes_blocking_gate(self):
+        result = quality_gate.evaluate_release_gate(self.manifest("blocking"))
+        self.assertEqual("PASS", result["status"])
+        self.assertEqual("PASS", result["gate_status"])
+
+    def test_blocking_rejects_self_approval_and_artifact_mismatch(self):
+        document = self.manifest("blocking")
+        document["approvals"][1]["approved_by"] = "human:developer"
+        document["sandbox"]["artifact_sha256"] = HASH_B
+        result = quality_gate.evaluate_release_gate(document)
+        self.assertEqual("BLOCKED", result["gate_status"])
+        self.assertTrue(any("self-approval" in reason for reason in result["reasons"]), result)
+        self.assertTrue(any("artifact" in reason for reason in result["reasons"]), result)
+
+
+class ContractExamplesTest(unittest.TestCase):
+    def test_all_examples_are_valid_and_have_matching_json_schemas(self):
+        examples = MODULE_PATH.parent / "examples"
+        schemas = MODULE_PATH.parent / "schemas"
+        expected = {
+            "enablement", "product-catalog", "critical-flows", "contracts",
+            "ui-acceptance", "sprint-test-plan", "failure-record",
+            "resource-forecast", "budget-exception", "release-manifest", "approval-record",
+        }
+        self.assertEqual(expected, {path.stem for path in examples.glob("*.json")})
+        for path in examples.glob("*.json"):
+            with self.subTest(example=path.name):
+                document = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual([], quality_gate.validate_document(document))
+                self.assertTrue((schemas / f"{path.stem}.schema.json").is_file())
+
+    def test_undeclared_ui_state_is_explicitly_reported(self):
+        registry = {
+            "schema_version": "ui-acceptance-v1",
+            "project": "SYNTHETIC",
+            "screens": [{
+                "id": "task-card",
+                "route": "/tasks/1",
+                "design_reference": {"type": "image", "uri": "design/task-card.png", "revision": "v1"},
+                "states": [
+                    {"id": "ready", "kind": "ready", "design_coverage": "COVERED", "required": True},
+                    {"id": "save-error", "kind": "error", "design_coverage": "UNDECLARED_UI_STATE", "required": True},
+                ],
+                "viewports": [{"width": 1280, "height": 720}],
+                "flow_ids": ["task-edit"],
+                "evidence_required": ["screenshot", "trace"],
+            }],
+        }
+        self.assertEqual(["task-card/save-error"], quality_gate.find_undeclared_ui_states(registry))
+
+
+class JenkinsAdapterTest(unittest.TestCase):
+    def test_adapter_exposes_only_non_deploying_quality_commands(self):
+        adapter = MODULE_PATH.parents[3] / "vars" / "ciQuality.groovy"
+        self.assertTrue(adapter.is_file(), f"missing adapter: {adapter}")
+        source = adapter.read_text(encoding="utf-8")
+        for action in ("validate", "synthetic", "release-gate"):
+            self.assertIn(action, source)
+        self.assertNotIn("deploy", source.lower())
+
+
+class SyntheticCandidateTest(unittest.TestCase):
+    def test_synthetic_candidate_exercises_required_controls(self):
+        evidence = quality_gate.run_synthetic()
+        self.assertEqual("PASS", evidence["validation"]["status"])
+        summary = evidence["summary"]
+        self.assertEqual("FAIL", summary["status"])
+        self.assertEqual("ADVISORY_FAIL", summary["gate_status"])
+        self.assertIn("independent-pass", summary["executed_case_ids"])
+        self.assertIn("SKIPPED_DEPENDENCY", summary["counts"])
+        self.assertIn("TIMEOUT", summary["counts"])
+        self.assertTrue(evidence["resource_forecast"]["budget_exception_required"])
+        decision = evidence["resource_forecast"]["budget_exception"]["decision"]
+        self.assertIn("options", decision)
+        self.assertIn("recommendation", decision)
+        history = evidence["enablement"]["checks"][0]["activation_history"]
+        self.assertEqual(["advisory", "blocking", "advisory"], [item["enforcement"] for item in history])
+        self.assertTrue(all(item["evidence"] for item in history))
+
+    def test_cli_writes_persistent_synthetic_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run(
+                [sys.executable, str(MODULE_PATH), "synthetic", "--output", directory],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, completed.returncode, completed.stderr)
+            for name in ("summary.json", "resource-forecast.json", "enablement.json", "release-gate.json", "validation.json"):
+                self.assertTrue((Path(directory) / name).is_file(), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

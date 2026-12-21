@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CI resource forecast",
+  "type": "object",
+  "required": ["schema_version", "plan_id", "test_plan_sha256", "forecast", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"],
+  "properties": {
+    "schema_version": {"const": "resource-forecast-v1"},
+    "plan_id": {"type": "string"}, "test_plan_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+    "forecast": {"type": "object"}, "budget": {"type": "object"},
+    "exceeded_dimensions": {"type": "array"},
+    "case_ids_preserved": {"type": "array", "items": {"type": "string"}},
+    "budget_exception_required": {"type": "boolean"},
+    "budget_exception": {"type": ["object", "null"]}
+  }
+}

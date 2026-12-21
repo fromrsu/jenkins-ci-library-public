@@ -1,0 +1,21 @@
+{
+  "schema_version": "release-manifest-v1",
+  "project": "SYNTHETIC",
+  "identity": {
+    "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tested_source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pipeline_library_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "test_plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "implementation_author": "human:developer",
+  "summary": {"status": "PASS", "gate_status": "PASS", "results": [{"id": "task-persistence", "status": "PASS"}]},
+  "checks": [{"id": "production", "enforcement": "advisory"}],
+  "design_references": [{"type": "image", "uri": "design/task-card.png", "revision": "v1"}],
+  "sandbox": {"status": "PASS", "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "rollback": {"status": "READY", "reference": "rollback/plan.json"},
+  "approvals": [
+    {"kind": "sandbox", "approved_by": "human:reviewer", "approver_type": "human"},
+    {"kind": "production", "approved_by": "human:owner", "approver_type": "human"}
+  ]
+}

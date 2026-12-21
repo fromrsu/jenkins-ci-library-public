@@ -1,0 +1,12 @@
+{
+  "schema_version": "resource-forecast-v1",
+  "plan_id": "synthetic-plan",
+  "test_plan_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "estimation_method": "conservative_sequential_sum",
+  "forecast": {"wall_seconds": 50, "agent_minutes": 2, "disk_mb": 75},
+  "budget": {"wall_seconds": 120, "agent_minutes": 5, "disk_mb": 100},
+  "exceeded_dimensions": [],
+  "case_ids_preserved": ["task-persistence", "date-format-non-default"],
+  "budget_exception_required": false,
+  "budget_exception": null
+}

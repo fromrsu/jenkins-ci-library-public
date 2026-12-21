@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Human approval record",
+  "type": "object",
+  "required": ["schema_version", "kind", "decision", "approved_by", "approver_type", "approved_at", "subject_sha256", "implementation_author", "reference"],
+  "properties": {
+    "schema_version": {"const": "approval-record-v1"},
+    "kind": {"enum": ["design", "sandbox", "production", "budget", "blocking_activation"]},
+    "decision": {"enum": ["APPROVED", "REJECTED"]},
+    "approved_by": {"type": "string", "pattern": "^human:"},
+    "approver_type": {"const": "human"},
+    "approved_at": {"type": "string", "format": "date-time"},
+    "subject_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+    "implementation_author": {"type": "string"},
+    "reference": {"type": "string", "minLength": 1}
+  }
+}

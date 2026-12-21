@@ -1,0 +1,11 @@
+{
+  "schema_version": "approval-record-v1",
+  "kind": "design",
+  "decision": "APPROVED",
+  "approved_by": "human:design-owner",
+  "approver_type": "human",
+  "approved_at": "2026-12-21T00:00:00Z",
+  "subject_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "implementation_author": "human:developer",
+  "reference": "design/task-card.png#v1"
+}
