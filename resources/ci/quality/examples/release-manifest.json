@@ -6,7 +6,7 @@
     "tested_source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "pipeline_library_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2"
+    "test_plan_sha256": "823156cad62f9bb6b07b01ed8e3230af4ecc37cc56d200cae0527cd2a5d33b88"
   },
   "implementation_author": "human:developer",
   "summary": {
@@ -17,8 +17,9 @@
       "tested_source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "pipeline_library_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2"
+      "test_plan_sha256": "823156cad62f9bb6b07b01ed8e3230af4ecc37cc56d200cae0527cd2a5d33b88"
     },
+    "planned_case_ids": ["task-persistence"],
     "planned_mandatory_case_ids": ["task-persistence"],
     "plan_errors": [],
     "results": [{"id": "task-persistence", "status": "PASS", "tests_found": 1}]

@@ -49,6 +49,8 @@ def plan(cases=None, enforcement="advisory"):
         "plan_id": "synthetic-plan",
         "project": "SYNTHETIC",
         "identity": identity(),
+        "implementation_author": "human:developer",
+        "budget_owner": "human:owner",
         "requirements": [{"id": "REQ-1", "acceptance_criteria": ["works"]}],
         "cases": cases if cases is not None else [case("pass")],
         "default_enforcement": enforcement,
@@ -290,6 +292,7 @@ class ReleaseGateTest(unittest.TestCase):
         document = self.manifest()
         document["summary"]["status"] = "FAIL"
         document["summary"]["results"][0]["status"] = "FAIL"
+        document["summary"]["counts"] = {"FAIL": 1}
         result = quality_gate.evaluate_release_gate(document)
         self.assertEqual("FAIL", result["status"])
         self.assertEqual("ADVISORY_FAIL", result["gate_status"])
@@ -397,6 +400,8 @@ class ReviewRegressionTest(unittest.TestCase):
     def test_advisory_release_cli_has_nonblocking_exit_status(self):
         document = ReleaseGateTest().manifest()
         document["summary"]["status"] = "FAIL"
+        document["summary"]["results"][0]["status"] = "FAIL"
+        document["summary"]["counts"] = {"FAIL": 1}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "release.json"
             path.write_text(json.dumps(document), encoding="utf-8")
@@ -406,6 +411,85 @@ class ReviewRegressionTest(unittest.TestCase):
             )
         self.assertEqual(0, completed.returncode, completed.stderr)
         self.assertEqual("FAIL", json.loads(completed.stdout)["status"])
+
+
+class SecondReviewRegressionTest(unittest.TestCase):
+    def test_budget_exception_must_match_recomputed_forecast_and_budget(self):
+        document = plan()
+        document["resource_budget"] = {"wall_seconds": 1}
+        document["identity"]["test_plan_sha256"] = quality_gate.canonical_plan_sha256(document)
+        exception = quality_gate.build_resource_forecast(document, document["resource_budget"])["budget_exception"]
+        exception["forecast"]["wall_seconds"] = 0
+        decided = quality_gate.decide_budget_exception(exception, {
+            "selected_option_id": "increase_time", "decided_by": "human:owner",
+            "approver_type": "human", "decided_at": "2026-12-21T00:00:00Z",
+            "test_plan_sha256": document["identity"]["test_plan_sha256"],
+        })
+        document["budget_exception"] = decided
+        summary = quality_gate.execute_plan(document, lambda item: passed(item["id"]))
+        self.assertNotEqual("PASS", summary["status"])
+        self.assertTrue(any("forecast" in error for error in summary["plan_errors"]), summary)
+
+    def test_incomplete_budget_decision_cannot_authorize_execution(self):
+        document = plan()
+        document["resource_budget"] = {"wall_seconds": 1}
+        document["identity"]["test_plan_sha256"] = quality_gate.canonical_plan_sha256(document)
+        document["budget_exception"] = {
+            "test_plan_sha256": document["identity"]["test_plan_sha256"],
+            "required_cases_removed": [],
+            "decision": {"status": "APPROVED", "decided_by": "human:owner", "approver_type": "human"},
+        }
+        summary = quality_gate.execute_plan(document, lambda item: passed(item["id"]))
+        self.assertNotEqual("PASS", summary["status"])
+
+    def test_pending_budget_preserves_blocking_case_enforcement(self):
+        document = plan([case("blocking-budget", enforcement="blocking")])
+        document["resource_budget"] = {"wall_seconds": 1}
+        document["identity"]["test_plan_sha256"] = quality_gate.canonical_plan_sha256(document)
+        summary = quality_gate.execute_plan(document, lambda item: passed(item["id"]))
+        self.assertEqual("BLOCKED", summary["gate_status"])
+
+    def test_release_rejects_missing_nonmandatory_planned_result(self):
+        summary_plan = plan([case("required"), case("optional", mandatory=False)])
+        summary = quality_gate.aggregate_results(summary_plan, [passed("required"), passed("optional")])
+        document = ReleaseGateTest().manifest("blocking")
+        document["summary"] = summary
+        document["identity"] = copy.deepcopy(summary["identity"])
+        summary["results"] = [passed("required")]
+        result = quality_gate.evaluate_release_gate(document)
+        self.assertEqual("BLOCKED", result["gate_status"])
+        self.assertTrue(any("planned" in reason for reason in result["reasons"]), result)
+
+    def test_validate_document_rejects_nested_contract_violations(self):
+        release = ReleaseGateTest().manifest()
+        release["approvals"][0]["decision"] = "REJECTED"
+        self.assertTrue(quality_gate.validate_document(release))
+        failure = {
+            "schema_version": "failure-record-v1", "case_id": "bad", "status": "FAIL",
+            "expected": "x", "actual": "y", "failed_step": "step",
+            "first_error": "", "category": "", "confirmed_root_cause": "UNKNOWN",
+            "evidence": [], "attempts": [],
+        }
+        self.assertTrue(quality_gate.validate_document(failure))
+        invalid_plan = plan()
+        invalid_plan["default_enforcement"] = "not-a-mode"
+        invalid_plan["identity"]["test_plan_sha256"] = quality_gate.canonical_plan_sha256(invalid_plan)
+        self.assertTrue(quality_gate.validate_document(invalid_plan))
+
+    def test_forecast_preserves_case_and_stage_percentiles(self):
+        document = plan([case("one"), case("two")])
+        document["cases"][0]["duration_samples_seconds"] = [10, 20, 30]
+        document["stage_duration_samples_seconds"] = {"backend": [40, 50, 60]}
+        forecast = quality_gate.build_resource_forecast(document, {})
+        self.assertEqual(20, forecast["case_durations"][0]["p50_seconds"])
+        self.assertEqual(30, forecast["case_durations"][0]["p95_seconds"])
+        self.assertEqual(50, forecast["stage_durations"][0]["p50_seconds"])
+
+    def test_malformed_tests_found_is_invalid_evidence_not_exception(self):
+        summary = quality_gate.execute_plan(plan(), lambda item: {"status": "PASS", "tests_found": "0"})
+        self.assertEqual("INVALID_EVIDENCE", summary["status"])
+        malformed_status = quality_gate.execute_plan(plan(), lambda item: {"status": []})
+        self.assertEqual("INVALID_EVIDENCE", malformed_status["status"])
 
 
 class ContractExamplesTest(unittest.TestCase):

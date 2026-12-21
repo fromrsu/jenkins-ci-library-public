@@ -10,10 +10,11 @@
     "implementation_author": {"type": "string", "minLength": 1},
     "summary": {
       "type": "object",
-      "required": ["status", "identity", "planned_mandatory_case_ids", "plan_errors", "results"],
+      "required": ["status", "identity", "planned_case_ids", "planned_mandatory_case_ids", "plan_errors", "results"],
       "properties": {
         "status": {"enum": ["PASS", "FAIL", "UNVERIFIED", "INVALID_EVIDENCE"]},
         "identity": {"$ref": "#/$defs/identity"},
+        "planned_case_ids": {"type": "array", "minItems": 1},
         "planned_mandatory_case_ids": {"type": "array", "minItems": 1},
         "plan_errors": {"type": "array", "maxItems": 0},
         "results": {"type": "array", "minItems": 1}

@@ -2,12 +2,14 @@
   "schema_version": "sprint-test-plan-v1",
   "plan_id": "synthetic-plan",
   "project": "SYNTHETIC",
+  "implementation_author": "human:developer",
+  "budget_owner": "human:owner",
   "identity": {
     "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "tested_source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "pipeline_library_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2"
+    "test_plan_sha256": "823156cad62f9bb6b07b01ed8e3230af4ecc37cc56d200cae0527cd2a5d33b88"
   },
   "requirements": [{"id": "REQ-1", "acceptance_criteria": ["Task changes persist and use the configured date format"]}],
   "default_enforcement": "advisory",

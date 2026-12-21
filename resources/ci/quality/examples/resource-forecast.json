@@ -1,10 +1,15 @@
 {
   "schema_version": "resource-forecast-v1",
   "plan_id": "synthetic-plan",
-  "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2",
+  "test_plan_sha256": "823156cad62f9bb6b07b01ed8e3230af4ecc37cc56d200cae0527cd2a5d33b88",
   "estimation_method": "conservative_sequential_sum",
   "forecast": {"wall_seconds": 50, "agent_minutes": 2, "agents": 1, "disk_mb": 75, "manual_minutes": 0},
-  "observed_duration": {"sample_count": 0, "p50_seconds": null, "p95_seconds": null, "status": "UNVERIFIED"},
+  "observed_duration": {"id": "overall", "sample_count": 0, "p50_seconds": null, "p95_seconds": null, "status": "UNVERIFIED"},
+  "case_durations": [
+    {"id": "task-persistence", "sample_count": 0, "p50_seconds": null, "p95_seconds": null, "status": "UNVERIFIED"},
+    {"id": "date-format-non-default", "sample_count": 0, "p50_seconds": null, "p95_seconds": null, "status": "UNVERIFIED"}
+  ],
+  "stage_durations": [],
   "budget": {"wall_seconds": 120, "agent_minutes": 5, "disk_mb": 100},
   "exceeded_dimensions": [],
   "case_ids_preserved": ["task-persistence", "date-format-non-default"],

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CI resource forecast",
   "type": "object",
-  "required": ["schema_version", "plan_id", "test_plan_sha256", "forecast", "observed_duration", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"],
+  "required": ["schema_version", "plan_id", "test_plan_sha256", "forecast", "observed_duration", "case_durations", "stage_durations", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"],
   "properties": {
     "schema_version": {"const": "resource-forecast-v1"},
     "plan_id": {"type": "string"},
@@ -28,6 +28,8 @@
         "status": {"enum": ["MEASURED", "UNVERIFIED"]}
       }
     },
+    "case_durations": {"type": "array", "items": {"$ref": "#/properties/observed_duration"}},
+    "stage_durations": {"type": "array", "items": {"$ref": "#/properties/observed_duration"}},
     "budget": {"type": "object"},
     "exceeded_dimensions": {"type": "array"},
     "case_ids_preserved": {"type": "array", "items": {"type": "string"}},

@@ -1,10 +1,11 @@
 {
   "schema_version": "budget-exception-v1",
   "plan_id": "synthetic-plan",
-  "test_plan_sha256": "4d1dbf036691e78d872ddacb5ca4ebf51f7a7ee31a662a49cdacff3929b48cb2",
+  "test_plan_sha256": "823156cad62f9bb6b07b01ed8e3230af4ecc37cc56d200cae0527cd2a5d33b88",
   "reason": "Forecast exceeds: wall_seconds",
   "forecast": {"wall_seconds": 50, "agent_minutes": 2, "disk_mb": 75},
   "current_budget": {"wall_seconds": 30, "agent_minutes": 5, "disk_mb": 100},
+  "exceeded_dimensions": ["wall_seconds"],
   "required_cases_removed": [],
   "decision": {
     "status": "PENDING",

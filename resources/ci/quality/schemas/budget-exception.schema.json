@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Mandatory budget exception decision",
   "type": "object",
-  "required": ["schema_version", "plan_id", "test_plan_sha256", "reason", "forecast", "current_budget", "required_cases_removed", "decision"],
+  "required": ["schema_version", "plan_id", "test_plan_sha256", "reason", "forecast", "current_budget", "exceeded_dimensions", "required_cases_removed", "decision"],
   "properties": {
     "schema_version": {"const": "budget-exception-v1"},
     "required_cases_removed": {"type": "array", "maxItems": 0},

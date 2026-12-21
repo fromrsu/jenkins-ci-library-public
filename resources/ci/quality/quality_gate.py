@@ -80,10 +80,10 @@ def validate_document(document):
         "critical-flows-v1": ("project", "flows"),
         "contracts-v1": ("project", "apis", "mcps", "settings"),
         "ui-acceptance-v1": ("project", "screens"),
-        "sprint-test-plan-v1": ("plan_id", "project", "identity", "requirements", "cases", "default_enforcement"),
+        "sprint-test-plan-v1": ("plan_id", "project", "identity", "implementation_author", "budget_owner", "requirements", "cases", "default_enforcement"),
         "failure-record-v1": ("case_id", "status", "expected", "actual", "failed_step", "first_error", "category", "confirmed_root_cause", "evidence", "attempts"),
-        "resource-forecast-v1": ("plan_id", "test_plan_sha256", "forecast", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"),
-        "budget-exception-v1": ("plan_id", "test_plan_sha256", "reason", "forecast", "current_budget", "required_cases_removed", "decision"),
+        "resource-forecast-v1": ("plan_id", "test_plan_sha256", "forecast", "observed_duration", "case_durations", "stage_durations", "budget", "exceeded_dimensions", "case_ids_preserved", "budget_exception_required", "budget_exception"),
+        "budget-exception-v1": ("plan_id", "test_plan_sha256", "reason", "forecast", "current_budget", "exceeded_dimensions", "required_cases_removed", "decision"),
         "release-manifest-v1": ("project", "identity", "implementation_author", "summary", "checks", "design_references", "sandbox", "rollback", "approvals"),
         "approval-record-v1": ("kind", "decision", "approved_by", "approver_type", "approved_at", "subject_sha256", "implementation_author", "reference"),
     }
@@ -96,7 +96,11 @@ def validate_document(document):
             errors.append("cases must not be empty")
         errors.extend(_validate_test_plan(document))
     elif schema == "release-manifest-v1":
-        errors.extend(_identity_errors(document.get("identity")))
+        identity = document.get("identity", {})
+        errors.extend(_identity_errors(identity))
+        errors.extend(_summary_evidence_errors(document.get("summary", {}), identity))
+        for approval in document.get("approvals", []):
+            errors.extend(_approval_errors(approval, approval.get("kind", "unknown"), identity, document.get("implementation_author")))
     elif schema == "product-catalog-v1" and not document.get("capabilities"):
         errors.append("capabilities must not be empty")
     elif schema == "critical-flows-v1" and not document.get("flows"):
@@ -109,22 +113,21 @@ def validate_document(document):
             for field in ("type", "uri", "revision"):
                 if not reference.get(field):
                     errors.append(f"screen {screen.get('id')} design_reference.{field} is required")
-    elif schema == "failure-record-v1" and document.get("status") not in {"FAIL", "TIMEOUT", "ABORTED", "INVALID_EVIDENCE"}:
-        errors.append("failure record status is invalid")
+    elif schema == "failure-record-v1":
+        if document.get("status") not in {"FAIL", "TIMEOUT", "ABORTED", "INVALID_EVIDENCE"}:
+            errors.append("failure record status is invalid")
+        for field in ("first_error", "category", "confirmed_root_cause"):
+            if not document.get(field):
+                errors.append(f"failure record {field} must not be empty")
+        if document.get("status") in {"FAIL", "TIMEOUT", "ABORTED"} and not document.get("evidence"):
+            errors.append("failure record evidence must not be empty")
     elif schema == "resource-forecast-v1":
         if document.get("budget_exception_required") and not document.get("budget_exception"):
             errors.append("budget exception is required when forecast exceeds budget")
         if bool(document.get("exceeded_dimensions")) != bool(document.get("budget_exception_required")):
             errors.append("budget_exception_required must match exceeded_dimensions")
     elif schema == "budget-exception-v1":
-        if document.get("required_cases_removed"):
-            errors.append("mandatory cases must not be removed by a budget exception")
-        decision = document.get("decision", {})
-        if len(decision.get("options", [])) < 2:
-            errors.append("budget decision requires at least two options")
-        recommendation = decision.get("recommendation", {})
-        if not recommendation.get("option_id") or not recommendation.get("rationale"):
-            errors.append("budget decision requires a reasoned recommendation")
+        errors.extend(_validate_budget_exception(document))
     elif schema == "approval-record-v1":
         if not _is_human(document.get("approved_by"), document.get("approver_type")):
             errors.append("approval requires a human approver")
@@ -133,8 +136,31 @@ def validate_document(document):
     return errors
 
 
+def _validate_budget_exception(document):
+    errors = []
+    if document.get("required_cases_removed"):
+        errors.append("mandatory cases must not be removed by a budget exception")
+    decision = document.get("decision", {})
+    options = decision.get("options", [])
+    if len(options) < 2:
+        errors.append("budget decision requires at least two options")
+    recommendation = decision.get("recommendation", {})
+    if not recommendation.get("option_id") or not recommendation.get("rationale"):
+        errors.append("budget decision requires a reasoned recommendation")
+    if decision.get("status") == "APPROVED":
+        if not _is_human(decision.get("decided_by"), decision.get("approver_type")):
+            errors.append("approved budget exception requires a human approver")
+        if not decision.get("decided_at"):
+            errors.append("approved budget exception requires decided_at")
+        if decision.get("selected_option_id") not in {option.get("option_id") for option in options}:
+            errors.append("approved budget exception requires a valid selected option")
+    return errors
+
+
 def _validate_test_plan(document):
     errors = []
+    if document.get("default_enforcement") not in ENFORCEMENT_LEVELS:
+        errors.append("default_enforcement is invalid")
     claimed_hash = document.get("identity", {}).get("test_plan_sha256")
     if HASH_PATTERN.fullmatch(str(claimed_hash)) and claimed_hash != canonical_plan_sha256(document):
         errors.append("identity.test_plan_sha256 does not match the canonical test plan")
@@ -246,16 +272,23 @@ def _budget_execution_errors(plan):
     exception = plan.get("budget_exception")
     if not exception:
         return ["budget exception is required before execution"]
+    errors = validate_document(exception)
+    if exception.get("plan_id") != plan.get("plan_id"):
+        errors.append("budget exception plan_id does not match")
+    if exception.get("test_plan_sha256") != canonical_plan_sha256(plan):
+        errors.append("budget exception is not bound to the unchanged test plan")
+    if exception.get("forecast") != forecast["forecast"] or exception.get("current_budget") != forecast["budget"]:
+        errors.append("budget exception forecast or current budget does not match recomputed forecast")
+    if exception.get("exceeded_dimensions") != forecast["exceeded_dimensions"]:
+        errors.append("budget exception exceeded dimensions do not match recomputed forecast")
     decision = exception.get("decision", {})
     if decision.get("status") != "APPROVED":
-        return ["budget exception decision must be APPROVED before execution"]
-    if not _is_human(decision.get("decided_by"), decision.get("approver_type")):
-        return ["budget exception requires a human approver"]
-    if exception.get("test_plan_sha256") != canonical_plan_sha256(plan):
-        return ["budget exception is not bound to the unchanged test plan"]
-    if exception.get("required_cases_removed"):
-        return ["budget exception must not remove mandatory cases"]
-    return []
+        errors.append("budget exception decision must be APPROVED before execution")
+    if decision.get("decided_by") != plan.get("budget_owner"):
+        errors.append("budget exception requires the designated budget owner")
+    if decision.get("decided_by") == plan.get("implementation_author"):
+        errors.append("budget exception self-approval is forbidden")
+    return errors
 
 
 def execute_plan(plan, runner):
@@ -271,7 +304,8 @@ def execute_plan(plan, runner):
         results = [_unverified_result(case, "budget_decision_required") for case in cases]
         summary = aggregate_results(plan, results)
         summary["status"] = "FAIL"
-        summary["gate_status"] = "BLOCKED" if plan.get("default_enforcement") == "blocking" else "ADVISORY_FAIL"
+        has_blocking_case = plan.get("default_enforcement") == "blocking" or any(case.get("enforcement") == "blocking" for case in cases)
+        summary["gate_status"] = "BLOCKED" if has_blocking_case else "ADVISORY_FAIL"
         summary["plan_errors"] = budget_errors
         return summary
 
@@ -331,8 +365,12 @@ def execute_plan(plan, runner):
     return summary
 
 
+def _invalid_test_count(value):
+    return isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0
+
+
 def _validate_runner_result(result, case):
-    if not isinstance(result, dict) or result.get("status") not in RESULT_STATUSES:
+    if not isinstance(result, dict) or not isinstance(result.get("status"), str) or result.get("status") not in RESULT_STATUSES:
         return {
             "id": case["id"],
             "status": "INVALID_EVIDENCE",
@@ -345,7 +383,7 @@ def _validate_runner_result(result, case):
     validated = result
     original_status = validated["status"]
     invalid_reason = None
-    if original_status == "PASS" and "tests_found" in validated and validated["tests_found"] <= 0:
+    if original_status == "PASS" and "tests_found" in validated and _invalid_test_count(validated["tests_found"]):
         invalid_reason = "runner discovered zero tests"
     if original_status in {"FAIL", "TIMEOUT", "ABORTED"}:
         if not validated.get("first_error") or not validated.get("category") or not validated.get("evidence"):
@@ -391,7 +429,10 @@ def aggregate_results(plan, results, plan_errors=None):
         for case_id in missing_ids:
             results.append(_unverified_result(cases[case_id], "missing_case_result"))
     for result in results:
-        if result.get("status") == "PASS" and "tests_found" in result and result["tests_found"] <= 0:
+        if not isinstance(result.get("status"), str) or result.get("status") not in RESULT_STATUSES:
+            result["status"] = "INVALID_EVIDENCE"
+            result["reason"] = "invalid result status"
+        if result.get("status") == "PASS" and "tests_found" in result and _invalid_test_count(result["tests_found"]):
             result["status"] = "INVALID_EVIDENCE"
             result["original_status"] = "PASS"
             result["reason"] = "zero tests discovered"
@@ -438,7 +479,7 @@ def aggregate_results(plan, results, plan_errors=None):
         "failures": failures,
         "failure_groups": _failure_groups(failures),
         "counts": dict(Counter(statuses)),
-        "planned_case_ids": [case["id"] for case in plan.get("cases", [])],
+        "planned_case_ids": [case["id"] for case in plan.get("cases", []) if case.get("enforcement") != "off"],
         "planned_mandatory_case_ids": [case["id"] for case in plan.get("cases", []) if case.get("mandatory")],
         "plan_errors": plan_errors,
         "executed_case_ids": [],
@@ -462,6 +503,16 @@ def _percentile(samples, percentile):
     return samples[max(0, math.ceil(percentile * len(samples) / 100) - 1)]
 
 
+def _duration_record(record_id, samples):
+    return {
+        "id": record_id,
+        "sample_count": len(samples),
+        "p50_seconds": _percentile(samples, 50),
+        "p95_seconds": _percentile(samples, 95),
+        "status": "MEASURED" if samples else "UNVERIFIED",
+    }
+
+
 def build_resource_forecast(plan, budget):
     cases = plan.get("cases", [])
     forecast_values = {
@@ -472,12 +523,15 @@ def build_resource_forecast(plan, budget):
         "manual_minutes": sum(float(case.get("estimated_manual_minutes", 0)) for case in cases),
     }
     samples = sorted(float(sample) for case in cases for sample in case.get("duration_samples_seconds", []))
-    observed_duration = {
-        "sample_count": len(samples),
-        "p50_seconds": _percentile(samples, 50),
-        "p95_seconds": _percentile(samples, 95),
-        "status": "MEASURED" if samples else "UNVERIFIED",
-    }
+    observed_duration = _duration_record("overall", samples)
+    case_durations = [
+        _duration_record(case["id"], sorted(float(sample) for sample in case.get("duration_samples_seconds", [])))
+        for case in cases
+    ]
+    stage_durations = [
+        _duration_record(stage_id, sorted(float(sample) for sample in stage_samples))
+        for stage_id, stage_samples in plan.get("stage_duration_samples_seconds", {}).items()
+    ]
     exceeded = [name for name, value in forecast_values.items() if name in budget and value > budget[name]]
     forecast = {
         "schema_version": "resource-forecast-v1",
@@ -486,6 +540,8 @@ def build_resource_forecast(plan, budget):
         "estimation_method": "conservative_sequential_sum",
         "forecast": forecast_values,
         "observed_duration": observed_duration,
+        "case_durations": case_durations,
+        "stage_durations": stage_durations,
         "budget": copy.deepcopy(budget),
         "exceeded_dimensions": exceeded,
         "case_ids_preserved": [case["id"] for case in cases],
@@ -511,6 +567,7 @@ def _new_budget_exception(plan, exceeded, forecast_values, budget):
         "reason": "Forecast exceeds: " + ", ".join(exceeded),
         "forecast": forecast_values,
         "current_budget": copy.deepcopy(budget),
+        "exceeded_dimensions": copy.deepcopy(exceeded),
         "required_cases_removed": [],
         "decision": {
             "status": "PENDING",
@@ -557,16 +614,25 @@ def _summary_evidence_errors(summary, identity):
     result_ids = [result.get("id") for result in results]
     if len(result_ids) != len(set(result_ids)):
         errors.append("summary contains duplicate results")
-    mandatory_ids = summary.get("planned_mandatory_case_ids", [])
-    if not mandatory_ids:
-        errors.append("summary does not identify planned mandatory cases")
-    missing = [case_id for case_id in mandatory_ids if case_id not in result_ids]
+    planned_ids = summary.get("planned_case_ids", [])
+    if not planned_ids:
+        errors.append("summary does not identify planned cases")
+    missing = [case_id for case_id in planned_ids if case_id not in result_ids]
     if missing:
-        errors.append("summary is missing mandatory results: " + ", ".join(missing))
+        errors.append("summary is missing planned results: " + ", ".join(missing))
+    unknown = [case_id for case_id in result_ids if case_id not in planned_ids]
+    if unknown:
+        errors.append("summary contains unknown results: " + ", ".join(str(value) for value in unknown))
+    expected_counts = dict(Counter(result.get("status") for result in results))
+    if summary.get("counts") and summary["counts"] != expected_counts:
+        errors.append("summary counts are inconsistent with case results")
     if summary.get("plan_errors"):
         errors.append("summary contains plan or evidence errors")
     for result in results:
-        if result.get("status") == "PASS" and "tests_found" in result and result["tests_found"] <= 0:
+        if not isinstance(result.get("status"), str) or result.get("status") not in RESULT_STATUSES:
+            result["status"] = "INVALID_EVIDENCE"
+            result["reason"] = "invalid result status"
+        if result.get("status") == "PASS" and "tests_found" in result and _invalid_test_count(result["tests_found"]):
             errors.append("summary contains a zero-test PASS")
     if summary.get("status") == "PASS" and any(result.get("status") != "PASS" for result in results):
         errors.append("summary PASS is inconsistent with case results")
@@ -707,6 +773,8 @@ def run_synthetic():
         "schema_version": "sprint-test-plan-v1",
         "plan_id": "synthetic-quality-contracts",
         "project": "SYNTHETIC",
+        "implementation_author": "human:developer",
+        "budget_owner": "human:owner",
         "identity": {
             "source_sha": "a" * 40,
             "tested_source_sha": "a" * 40,
