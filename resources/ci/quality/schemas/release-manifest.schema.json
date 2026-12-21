@@ -28,7 +28,7 @@
     },
     "rollback": {
       "type": "object", "required": ["status", "reference"],
-      "properties": {"status": {"const": "READY"}, "reference": {"type": "string", "minLength": 1}}
+      "properties": {"status": {"enum": ["READY", "UNVERIFIED"]}, "reference": {"type": "string", "minLength": 1}}
     },
     "approvals": {
       "type": "array",
