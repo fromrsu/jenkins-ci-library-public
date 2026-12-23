@@ -1,0 +1,16 @@
+{
+  "schema_version": "critical-flows-v1",
+  "project": "SYNTHETIC",
+  "flows": [
+    {
+      "id": "task-edit",
+      "requirement_ids": ["REQ-1"],
+      "capability_ids": ["tasks"],
+      "critical": true,
+      "steps": ["create", "open", "edit", "save", "reload"],
+      "expected": "Saved task and related date views use the selected valid format",
+      "related_case_ids": ["task-persistence", "date-format-non-default"],
+      "invariants": ["No cross-user data exposure"]
+    }
+  ]
+}

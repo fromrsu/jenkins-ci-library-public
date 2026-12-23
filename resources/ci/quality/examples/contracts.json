@@ -1,0 +1,13 @@
+{
+  "schema_version": "contracts-v1",
+  "project": "SYNTHETIC",
+  "apis": [
+    {"id": "task-update", "provider": "backend", "method": "PATCH", "path": "/tasks/{id}", "consumers": ["task-card"], "permissions": ["task:write"], "idempotent": false}
+  ],
+  "mcps": [
+    {"id": "remi.update_task", "consumers": ["agent"], "permissions": ["tasks:write"], "idempotent": false}
+  ],
+  "settings": [
+    {"id": "date_format", "allowed_values": ["dd.MM.yyyy", "yyyy-MM-dd"], "consumers": ["task-card", "task-list", "task-detail"]}
+  ]
+}

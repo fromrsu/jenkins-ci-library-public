@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Product capability catalog",
+  "type": "object",
+  "required": ["schema_version", "project", "catalog_version", "capabilities"],
+  "properties": {
+    "schema_version": {"const": "product-catalog-v1"},
+    "project": {"type": "string"},
+    "catalog_version": {"type": "integer", "minimum": 1},
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "owner", "critical_flow_ids", "related_components", "invariants"],
+        "properties": {
+          "id": {"type": "string"}, "title": {"type": "string"},
+          "owner": {"type": "string", "pattern": "^human:"},
+          "critical_flow_ids": {"type": "array", "items": {"type": "string"}},
+          "related_components": {"type": "array", "items": {"type": "string"}},
+          "invariants": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

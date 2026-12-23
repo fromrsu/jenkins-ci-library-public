@@ -1,0 +1,14 @@
+{
+  "schema_version": "failure-record-v1",
+  "case_id": "task-persistence",
+  "status": "FAIL",
+  "expected": "Saved values survive reload",
+  "actual": "Value reverted after reload",
+  "failed_step": "reload",
+  "first_error": "assertion: expected saved, got previous",
+  "category": "ASSERTION",
+  "confirmed_root_cause": "UNKNOWN",
+  "diagnostic_hint": "Inspect update request and read-after-write consistency",
+  "evidence": ["evidence/task-persistence.log", "evidence/task-persistence.zip"],
+  "attempts": [{"status": "FAIL", "first_error": "assertion: expected saved, got previous"}]
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "API MCP and global settings contracts",
+  "type": "object",
+  "required": ["schema_version", "project", "apis", "mcps", "settings"],
+  "properties": {
+    "schema_version": {"const": "contracts-v1"},
+    "project": {"type": "string"},
+    "apis": {"type": "array", "items": {"$ref": "#/$defs/contract"}},
+    "mcps": {"type": "array", "items": {"$ref": "#/$defs/contract"}},
+    "settings": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "allowed_values", "consumers"],
+        "properties": {
+          "id": {"type": "string"},
+          "allowed_values": {"type": "array", "minItems": 1},
+          "consumers": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "contract": {
+      "type": "object", "required": ["id", "consumers", "permissions", "idempotent"],
+      "properties": {
+        "id": {"type": "string"}, "consumers": {"type": "array"},
+        "permissions": {"type": "array"}, "idempotent": {"type": "boolean"}
+      }
+    }
+  }
+}

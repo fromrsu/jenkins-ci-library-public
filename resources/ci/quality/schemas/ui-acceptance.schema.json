@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UI design acceptance registry",
+  "type": "object",
+  "required": ["schema_version", "project", "screens"],
+  "properties": {
+    "schema_version": {"const": "ui-acceptance-v1"},
+    "project": {"type": "string"},
+    "screens": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "route", "design_reference", "states", "viewports", "flow_ids", "evidence_required"],
+        "properties": {
+          "id": {"type": "string"}, "route": {"type": "string"},
+          "design_reference": {
+            "type": "object", "required": ["type", "uri", "revision"],
+            "properties": {"type": {"enum": ["image", "html", "figma", "prototype", "other"]}, "uri": {"type": "string"}, "revision": {"type": "string"}}
+          },
+          "states": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object", "required": ["id", "kind", "design_coverage", "required"],
+              "properties": {"design_coverage": {"enum": ["COVERED", "UNDECLARED_UI_STATE", "ACCEPTED_DEVIATION"]}}
+            }
+          },
+          "viewports": {"type": "array", "minItems": 1},
+          "flow_ids": {"type": "array", "items": {"type": "string"}},
+          "evidence_required": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

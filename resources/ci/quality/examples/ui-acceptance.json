@@ -1,0 +1,19 @@
+{
+  "schema_version": "ui-acceptance-v1",
+  "project": "SYNTHETIC",
+  "screens": [
+    {
+      "id": "task-card",
+      "route": "/tasks/1",
+      "design_reference": {"type": "image", "uri": "design/task-card.png", "revision": "v1"},
+      "states": [
+        {"id": "ready", "kind": "ready", "design_coverage": "COVERED", "required": true},
+        {"id": "loading", "kind": "loading", "design_coverage": "COVERED", "required": true},
+        {"id": "save-error", "kind": "error", "design_coverage": "UNDECLARED_UI_STATE", "required": true}
+      ],
+      "viewports": [{"width": 1280, "height": 720}, {"width": 390, "height": 844}],
+      "flow_ids": ["task-edit"],
+      "evidence_required": ["screenshot", "trace", "console", "network"]
+    }
+  ]
+}

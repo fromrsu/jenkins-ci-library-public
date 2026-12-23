@@ -1,0 +1,22 @@
+{
+  "schema_version": "enablement-v1",
+  "project": "SYNTHETIC",
+  "manifest_version": 1,
+  "effective_from": "2026-12-21",
+  "checks": [
+    {
+      "id": "synthetic.product",
+      "enforcement": "advisory",
+      "scope": ["pull_request"],
+      "owner": "human:owner",
+      "effective_from": "2026-12-21",
+      "blocking_since": null,
+      "activation": null,
+      "activation_history": [
+        {"enforcement": "advisory", "evidence": "evidence/advisory.json"},
+        {"enforcement": "blocking", "evidence": "evidence/blocking-simulation.json"},
+        {"enforcement": "advisory", "evidence": "evidence/rollback.json"}
+      ]
+    }
+  ]
+}
